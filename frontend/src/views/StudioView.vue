@@ -1,49 +1,51 @@
 <template>
-  <div class="studio-page">
-    <header class="studio-header">
-      <div>
-        <h1>RE:FIT 3D 인터랙티브 스튜디오</h1>
-        <p class="subtitle">{{ store.simStatusText }}</p>
+  <div class="studio-shell">
+    <div class="studio-toolbar">
+      <div class="status-cluster">
+        <span class="status-tag">INTERACTIVE STUDIO</span>
+        <span class="status-msg">{{ store.simStatusText }}</span>
       </div>
-      <div class="toolbar">
+
+      <div class="toolbar-actions">
         <div class="mode-group">
           <button
-            class="chip-btn"
+            class="tool-btn"
             :class="{ active: store.interactionMode === 'pull' }"
             @click="store.interactionMode = 'pull'"
           >
-            당기기
+            PULL
           </button>
           <button
-            class="chip-btn"
+            class="tool-btn"
             :class="{ active: store.interactionMode === 'crumple' }"
             @click="store.interactionMode = 'crumple'"
           >
-            구기기
+            CRUMPLE
           </button>
           <button
-            class="chip-btn"
+            class="tool-btn"
             :class="{ active: store.interactionMode === 'smooth' }"
             @click="store.interactionMode = 'smooth'"
           >
-            펴기
+            SMOOTH
           </button>
           <button
-            class="chip-btn"
+            class="tool-btn"
             :class="{ active: store.interactionMode === 'orbit' }"
             @click="store.interactionMode = 'orbit'"
           >
-            360° 회전
+            360°
           </button>
         </div>
-        <button class="chip-btn accent" @click="canvasRef?.crumpleAll()">꽉 구겼다 놓기</button>
-        <button class="chip-btn" @click="canvasRef?.triggerWindPulse()">바람 펄스</button>
-        <button class="chip-btn" @click="canvasRef?.resetCloth()">초기화</button>
-      </div>
-    </header>
 
-    <div class="studio-layout">
-      <div class="viewer-pane">
+        <button class="tool-btn accent" @click="canvasRef?.crumpleAll()">꽉 구겼다 놓기</button>
+        <button class="tool-btn" @click="canvasRef?.triggerWindPulse()">WIND</button>
+        <button class="tool-btn" @click="canvasRef?.resetCloth()">RESET</button>
+      </div>
+    </div>
+
+    <div class="studio-body">
+      <section class="viewport-pane">
         <GarmentCanvas3D
           ref="canvasRef"
           :fabric-id="store.fabricId"
@@ -61,11 +63,14 @@
           @stats-update="store.setSimStats"
           @update:garment-angle="(v) => (store.garmentAngle = v)"
         />
-      </div>
+      </section>
 
-      <aside class="control-pane">
-        <section class="panel-section">
-          <h3>원단 프리셋 (NeDO 물성 연동)</h3>
+      <aside class="inspector-pane">
+        <section class="panel-block">
+          <div class="panel-head">
+            <h2>01 / FABRIC</h2>
+            <span class="mono-meta">{{ store.gsmWeight }} GSM</span>
+          </div>
           <div class="fabric-grid">
             <button
               v-for="fabric in FABRIC_PRESETS"
@@ -75,14 +80,14 @@
               @click="store.selectFabric(fabric.id)"
             >
               <strong>{{ fabric.name }}</strong>
-              <span>{{ fabric.gsmWeight }} GSM</span>
+              <span>{{ fabric.enName.toUpperCase() }}</span>
             </button>
           </div>
           <p class="field-note">{{ store.activeFabric.note }}</p>
           <div class="crease-meter">
             <div class="crease-label">
-              <span>구김 유지율 {{ Math.round(store.activeFabric.creaseRetention * 100) }}%</span>
-              <span>현재 주름도 {{ store.simStats.creaseLevel }}%</span>
+              <span>RETENTION {{ Math.round(store.activeFabric.creaseRetention * 100) }}%</span>
+              <span>CREASE {{ store.simStats.creaseLevel }}%</span>
             </div>
             <div class="crease-track">
               <div
@@ -93,79 +98,101 @@
           </div>
         </section>
 
-        <section class="panel-section">
-          <h3>조명 & 360° 독립 회전</h3>
+        <section class="panel-block">
+          <div class="panel-head">
+            <h2>02 / COLOR PALETTE</h2>
+            <span class="mono-meta">{{ store.color.toUpperCase() }}</span>
+          </div>
+          <div class="swatch-row">
+            <button
+              v-for="swatch in COLOR_SWATCHES"
+              :key="swatch.key"
+              class="swatch"
+              :class="{ active: store.color.toLowerCase() === swatch.hex.toLowerCase() }"
+              :style="{ background: swatch.hex }"
+              :title="swatch.label"
+              @click="store.color = swatch.hex"
+            />
+            <input v-model="store.color" type="color" class="color-picker" title="커스텀 색상" />
+          </div>
+        </section>
+
+        <section class="panel-block">
+          <div class="panel-head">
+            <h2>03 / SIZE &amp; PRINT</h2>
+            <span class="mono-meta">{{ store.size }}</span>
+          </div>
+          <div class="size-row">
+            <button
+              v-for="s in ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']"
+              :key="s"
+              class="size-pill"
+              :class="{ active: store.size === s }"
+              @click="store.size = s"
+            >
+              {{ s }}
+            </button>
+          </div>
+          <label class="field-label">PRINTING TEXT (UV)</label>
+          <input v-model="store.printingText" type="text" maxlength="20" placeholder="RE:FIT" />
+          <div class="toggle-row">
+            <label class="checkbox">
+              <input v-model="store.doubleLayered" type="checkbox" /> 이중 덧댐
+            </label>
+            <label class="checkbox">
+              <input v-model="store.oversizedHood" type="checkbox" /> 빅 후드
+            </label>
+          </div>
+        </section>
+
+        <section class="panel-block">
+          <div class="panel-head">
+            <h2>04 / LIGHTING &amp; 360°</h2>
+            <span class="mono-meta">L {{ store.lightAngle }}° · G {{ store.garmentAngle }}°</span>
+          </div>
           <div class="chip-row">
             <button
               v-for="light in LIGHTING_PRESETS"
               :key="light.id"
-              class="chip-btn small"
+              class="tool-btn compact"
               :class="{ active: store.lightingPreset === light.id }"
               @click="store.lightingPreset = light.id"
             >
               {{ light.name }}
             </button>
           </div>
-          <label>조명 회전각 ({{ store.lightAngle }}°)</label>
+          <label class="field-label">LIGHT ANGLE ({{ store.lightAngle }}°)</label>
           <input v-model.number="store.lightAngle" type="range" min="0" max="360" step="1" />
-
-          <label>의류 회전각 ({{ store.garmentAngle }}°)</label>
+          <label class="field-label">GARMENT ANGLE ({{ store.garmentAngle }}°)</label>
           <input v-model.number="store.garmentAngle" type="range" min="0" max="360" step="1" />
         </section>
 
-        <section class="panel-section">
-          <h3>시뮬레이션 파라미터</h3>
-          <label>바람 세기 ({{ store.windStrength.toFixed(2) }})</label>
-          <input v-model.number="store.windStrength" type="range" min="0" max="1" step="0.05" />
-
-          <label>원단 거칠기 / 질감 ({{ store.roughness.toFixed(2) }})</label>
-          <input v-model.number="store.roughness" type="range" min="0.2" max="1" step="0.02" />
-        </section>
-
-        <section class="panel-section">
-          <h3>커스텀 디자인 옵션</h3>
-          <div class="row">
-            <div>
-              <label>색상</label>
-              <input v-model="store.color" type="color" class="color-input" />
-            </div>
-            <div>
-              <label>사이즈 (XS~3XL)</label>
-              <select v-model="store.size">
-                <option v-for="s in ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL']" :key="s" :value="s">
-                  {{ s }}
-                </option>
-              </select>
-            </div>
+        <section class="panel-block">
+          <div class="panel-head">
+            <h2>05 / SIMULATION</h2>
+            <span class="mono-meta">WIND {{ store.windStrength.toFixed(2) }}</span>
           </div>
-
-          <label>프린팅 문구 (실시간 UV 반영)</label>
-          <input v-model="store.printingText" type="text" maxlength="20" placeholder="RE:FIT" />
-
-          <label class="checkbox">
-            <input v-model="store.doubleLayered" type="checkbox" /> 겉감 이중 덧댐 + 안감 면
-          </label>
-          <label class="checkbox">
-            <input v-model="store.oversizedHood" type="checkbox" /> 빅 후드 옵션
-          </label>
+          <label class="field-label">WIND STRENGTH ({{ store.windStrength.toFixed(2) }})</label>
+          <input v-model.number="store.windStrength" type="range" min="0" max="1" step="0.05" />
+          <label class="field-label">ROUGHNESS ({{ store.roughness.toFixed(2) }})</label>
+          <input v-model.number="store.roughness" type="range" min="0.2" max="1" step="0.02" />
         </section>
 
         <div class="price-box">
           <div class="price-line">
-            <span>예상 제작가</span>
+            <span>EST. UNIT COST</span>
             <strong>{{ store.localEstimatedCost.toLocaleString() }}원</strong>
           </div>
           <div class="price-line">
-            <span>권장 공구 예치금</span>
+            <span>DEPOSIT GUIDE</span>
             <strong>{{ Math.round(store.localEstimatedCost * 1.2).toLocaleString() }}원</strong>
           </div>
           <div class="meta-line">
-            {{ store.activeFabric.enName }} · triKe {{ store.activeFabric.physics.triKe }} N/m · density
-            {{ store.activeFabric.physics.density }} kg/m²
+            {{ store.activeFabric.enName.toUpperCase() }} · triKe {{ store.activeFabric.physics.triKe }} N/m · ρ {{ store.activeFabric.physics.density }} kg/m²
           </div>
         </div>
 
-        <button class="action-btn" @click="store.estimateCost()">RAG 예상 제작가 산출</button>
+        <button class="action-btn" @click="store.estimateCost()">RAG ESTIMATE</button>
       </aside>
     </div>
   </div>
@@ -177,221 +204,343 @@ import GarmentCanvas3D from "../components/studio/GarmentCanvas3D.vue";
 import { FABRIC_PRESETS, LIGHTING_PRESETS } from "../studio/fabricPresets";
 import { useStudioStore } from "../stores/studio";
 
+const COLOR_SWATCHES = [
+  { key: "black", label: "블랙", hex: "#111827" },
+  { key: "charcoal", label: "차콜", hex: "#374151" },
+  { key: "navy", label: "네이비", hex: "#1e3a5f" },
+  { key: "indigo", label: "인디고", hex: "#314975" },
+  { key: "khaki", label: "카키", hex: "#6b705c" },
+  { key: "burgundy", label: "버건디", hex: "#6b1f2b" },
+  { key: "gray", label: "그레이", hex: "#94a3b8" },
+  { key: "cream", label: "크림", hex: "#f5f0e1" },
+  { key: "white", label: "화이트", hex: "#f8fafc" },
+];
+
 const store = useStudioStore();
 const canvasRef = ref(null);
 </script>
 
 <style scoped>
-.studio-page {
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 20px 24px 40px;
+.studio-shell {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--rf-header-h));
+  height: calc(100dvh - var(--rf-header-h));
+  overflow: hidden;
+  background: var(--rf-bg);
 }
 
-.studio-header {
+.studio-toolbar {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--rf-surface);
+  border-bottom: 1px solid var(--rf-border);
+  flex-shrink: 0;
   flex-wrap: wrap;
-  gap: 16px;
-  margin-bottom: 18px;
-}
-.studio-header h1 {
-  margin: 0;
-  font-size: 1.45rem;
-  color: #f8fafc;
-}
-.subtitle {
-  margin: 4px 0 0;
-  font-size: 0.85rem;
-  color: #94a3b8;
 }
 
-.toolbar {
+.status-cluster {
   display: flex;
   align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.status-tag {
+  font-family: var(--rf-font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--rf-accent);
+  padding: 3px 8px;
+  border: 1px solid var(--rf-border-strong);
+  border-radius: 3px;
+  background: var(--rf-accent-soft);
+  white-space: nowrap;
+}
+.status-msg {
+  font-size: 0.78rem;
+  color: var(--rf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
-  gap: 8px;
 }
 .mode-group {
   display: flex;
-  gap: 4px;
-  background: #0f172a;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid #334155;
+  gap: 3px;
+  padding: 3px;
+  background: #000005;
+  border: 1px solid var(--rf-border);
+  border-radius: 5px;
 }
 
-.chip-btn {
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid #334155;
-  background: #1e293b;
-  color: #e2e8f0;
-  font-size: 0.8rem;
+.tool-btn {
+  font-family: var(--rf-font-mono);
+  font-size: 0.7rem;
   font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-.chip-btn.small {
+  letter-spacing: 0.08em;
   padding: 6px 10px;
-  font-size: 0.75rem;
+  border-radius: 4px;
+  border: 1px solid var(--rf-border);
+  background: var(--rf-surface-2);
+  color: var(--rf-fg);
+  cursor: pointer;
+  transition: all 0.14s ease;
 }
-.chip-btn:hover {
-  border-color: #38bdf8;
+.tool-btn.compact {
+  padding: 5px 9px;
+  font-size: 0.68rem;
 }
-.chip-btn.active {
-  background: #38bdf8;
-  border-color: #38bdf8;
-  color: #0f172a;
+.tool-btn:hover {
+  border-color: var(--rf-accent);
+  color: var(--rf-accent);
 }
-.chip-btn.accent {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: #f59e0b;
+.tool-btn.active {
+  background: var(--rf-accent);
+  border-color: var(--rf-accent);
+  color: #000005;
+}
+.tool-btn.accent {
+  border-color: var(--rf-warn);
   color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
 }
-.chip-btn.accent:hover {
-  background: #f59e0b;
-  color: #0f172a;
+.tool-btn.accent:hover {
+  background: var(--rf-warn);
+  color: #000005;
 }
 
-.crease-meter {
-  margin-top: 4px;
+.studio-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 400px;
+  overflow: hidden;
+}
+
+.viewport-pane {
+  min-width: 0;
+  min-height: 0;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
 }
-.crease-label {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.74rem;
-  color: #94a3b8;
-}
-.crease-track {
-  height: 6px;
-  border-radius: 999px;
-  background: #0f172a;
-  overflow: hidden;
-  border: 1px solid #334155;
-}
-.crease-fill {
+.viewport-pane :deep(.canvas-wrapper) {
+  flex: 1;
+  min-height: 0;
   height: 100%;
-  background: linear-gradient(90deg, #38bdf8, #f59e0b);
-  transition: width 0.2s ease;
+  border-radius: 6px;
+  border: 1px solid var(--rf-border);
 }
 
-.studio-layout {
-  display: grid;
-  grid-template-columns: 1.45fr 1fr;
-  gap: 20px;
-  align-items: start;
-}
-
-.control-pane {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 18px;
-  padding: 18px;
+.inspector-pane {
+  background: var(--rf-surface);
+  border-left: 1px solid var(--rf-border);
+  overflow-y: auto;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.panel-section {
+.panel-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   padding-bottom: 14px;
-  border-bottom: 1px solid #334155;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
-.panel-section h3 {
-  margin: 0 0 2px;
-  font-size: 0.88rem;
-  color: #f8fafc;
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.panel-head h2 {
+  margin: 0;
+  font-family: var(--rf-font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--rf-accent);
+}
+.mono-meta {
+  font-family: var(--rf-font-mono);
+  font-size: 0.68rem;
+  color: var(--rf-muted);
 }
 
 .fabric-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 .fabric-card {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   align-items: flex-start;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid #334155;
-  background: #0f172a;
-  color: #e2e8f0;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--rf-border);
+  background: var(--rf-surface-2);
+  color: var(--rf-fg);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.14s ease;
+}
+.fabric-card strong {
+  font-size: 0.8rem;
 }
 .fabric-card span {
-  font-size: 0.72rem;
-  color: #94a3b8;
+  font-family: var(--rf-font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  color: var(--rf-muted);
 }
 .fabric-card.active {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.14);
+  border-color: var(--rf-accent);
+  background: var(--rf-accent-soft);
 }
 .field-note {
-  margin: 2px 0 0;
-  font-size: 0.78rem;
-  color: #94a3b8;
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--rf-muted);
+  line-height: 1.4;
+}
+
+.crease-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.crease-label {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--rf-font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  color: var(--rf-muted);
+}
+.crease-track {
+  height: 5px;
+  background: #000005;
+  border: 1px solid var(--rf-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.crease-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--rf-accent), var(--rf-highlight));
+  transition: width 0.2s ease;
+}
+
+.swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+.swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.swatch:hover {
+  transform: scale(1.08);
+}
+.swatch.active {
+  border: 2px solid var(--rf-accent);
+  box-shadow: 0 0 0 2px rgba(34, 232, 222, 0.28);
+}
+.color-picker {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--rf-border);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.size-row {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.size-pill {
+  font-family: var(--rf-font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 6px 0;
+  border-radius: 4px;
+  border: 1px solid var(--rf-border);
+  background: var(--rf-surface-2);
+  color: var(--rf-fg);
+  cursor: pointer;
+}
+.size-pill.active {
+  background: var(--rf-accent);
+  border-color: var(--rf-accent);
+  color: #000005;
 }
 
 .chip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 4px;
+  gap: 5px;
 }
-
-.row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+.field-label {
+  font-family: var(--rf-font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  color: var(--rf-muted);
 }
-
-label {
-  font-size: 0.8rem;
-  color: #cbd5e1;
-}
-input[type="text"],
-select {
+input[type="text"] {
   width: 100%;
-  padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid #334155;
-  background: #0f172a;
-  color: #f8fafc;
-  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--rf-border);
+  background: #000005;
+  color: var(--rf-fg);
+  font-family: var(--rf-font-mono);
+  font-size: 0.82rem;
+}
+input[type="text"]:focus {
+  outline: none;
+  border-color: var(--rf-accent);
 }
 input[type="range"] {
   width: 100%;
-  accent-color: #38bdf8;
+  accent-color: var(--rf-accent);
 }
-.color-input {
-  width: 100%;
-  height: 36px;
-  border: 1px solid #334155;
-  border-radius: 8px;
-  background: #0f172a;
-  cursor: pointer;
+.toggle-row {
+  display: flex;
+  gap: 16px;
 }
 .checkbox {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--rf-fg);
 }
 
 .price-box {
-  background: #0f172a;
-  padding: 14px;
-  border-radius: 12px;
-  border: 1px solid #334155;
+  background: #000005;
+  border: 1px solid var(--rf-border);
+  border-radius: 5px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -399,32 +548,47 @@ input[type="range"] {
 .price-line {
   display: flex;
   justify-content: space-between;
-  font-size: 0.9rem;
-  color: #e2e8f0;
+  font-family: var(--rf-font-mono);
+  font-size: 0.78rem;
+  color: var(--rf-fg);
 }
 .meta-line {
-  margin-top: 4px;
-  font-size: 0.73rem;
-  color: #64748b;
+  margin-top: 2px;
+  font-family: var(--rf-font-mono);
+  font-size: 0.64rem;
+  color: var(--rf-muted);
 }
 
 .action-btn {
+  width: 100%;
   padding: 12px;
-  border: none;
-  border-radius: 10px;
-  background: #38bdf8;
-  color: #0f172a;
-  font-weight: 800;
-  font-size: 0.92rem;
+  border: 1px solid var(--rf-accent);
+  border-radius: 5px;
+  background: var(--rf-accent);
+  color: #000005;
+  font-family: var(--rf-font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   cursor: pointer;
+  transition: all 0.14s ease;
 }
 .action-btn:hover {
-  background: #7dd3fc;
+  background: #6ff5ec;
+  box-shadow: 0 0 18px rgba(34, 232, 222, 0.35);
 }
 
 @media (max-width: 960px) {
-  .studio-layout {
+  .studio-shell {
+    height: calc(100vh - var(--rf-header-h));
+  }
+  .studio-body {
     grid-template-columns: 1fr;
+    grid-template-rows: 1fr 40dvh;
+  }
+  .inspector-pane {
+    border-left: none;
+    border-top: 1px solid var(--rf-border);
   }
 }
 </style>
