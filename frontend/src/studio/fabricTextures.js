@@ -159,26 +159,26 @@ export class CreaseMapController {
    * Stamps sharp multi-directional fold ridges at UV (u, v).
    * Note: Three.js canvas Y is inverted relative to UV v (0 bottom -> 1 top).
    */
-  stampCrumple(u, v, retention = 0.65, radiusPx = 30) {
+  stampCrumple(u, v, retention = 0.65, radiusPx = 36) {
     const cx = u * this.size;
     const cy = (1 - v) * this.size;
-    const alpha = Math.min(0.65, 0.22 + retention * 0.42);
-    const lines = 4 + Math.round(retention * 4);
+    const alpha = Math.min(0.88, 0.38 + retention * 0.45);
+    const lines = 5 + Math.round(retention * 5);
 
     this.ctx.save();
     for (let i = 0; i < lines; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const len = radiusPx * (0.55 + Math.random() * 0.9);
+      const len = radiusPx * (0.65 + Math.random() * 0.95);
       const x1 = cx - Math.cos(angle) * len * 0.5;
       const y1 = cy - Math.sin(angle) * len * 0.5;
       const x2 = cx + Math.cos(angle) * len * 0.5;
       const y2 = cy + Math.sin(angle) * len * 0.5;
-      const mx = (x1 + x2) * 0.5 + (Math.random() - 0.5) * 14;
-      const my = (y1 + y2) * 0.5 + (Math.random() - 0.5) * 14;
+      const mx = (x1 + x2) * 0.5 + (Math.random() - 0.5) * 16;
+      const my = (y1 + y2) * 0.5 + (Math.random() - 0.5) * 16;
 
       // Dark valley line
-      this.ctx.strokeStyle = `rgba(18, 18, 18, ${alpha})`;
-      this.ctx.lineWidth = 1.6 + Math.random() * 2.4;
+      this.ctx.strokeStyle = `rgba(8, 8, 8, ${alpha})`;
+      this.ctx.lineWidth = 2.2 + Math.random() * 2.8;
       this.ctx.lineCap = "round";
       this.ctx.beginPath();
       this.ctx.moveTo(x1, y1);
@@ -186,10 +186,10 @@ export class CreaseMapController {
       this.ctx.stroke();
 
       // Adjacent bright ridge highlight
-      const ox = -Math.sin(angle) * 2.6;
-      const oy = Math.cos(angle) * 2.6;
-      this.ctx.strokeStyle = `rgba(242, 242, 242, ${alpha * 0.9})`;
-      this.ctx.lineWidth = 1.4 + Math.random() * 1.8;
+      const ox = -Math.sin(angle) * 3.2;
+      const oy = Math.cos(angle) * 3.2;
+      this.ctx.strokeStyle = `rgba(250, 250, 250, ${alpha * 0.95})`;
+      this.ctx.lineWidth = 1.8 + Math.random() * 2.2;
       this.ctx.beginPath();
       this.ctx.moveTo(x1 + ox, y1 + oy);
       this.ctx.quadraticCurveTo(mx + ox, my + oy, x2 + ox, y2 + oy);
@@ -197,20 +197,20 @@ export class CreaseMapController {
     }
     this.ctx.restore();
 
-    this.creaseLevel = Math.min(100, this.creaseLevel + 1.8 * (0.5 + retention));
+    this.creaseLevel = Math.min(100, this.creaseLevel + 2.6 * (0.5 + retention));
     this.texture.needsUpdate = true;
   }
 
   /**
    * Irons out creases back toward flat neutral mid-gray (#808080).
    */
-  stampSmooth(u, v, radiusPx = 38) {
+  stampSmooth(u, v, radiusPx = 44) {
     const cx = u * this.size;
     const cy = (1 - v) * this.size;
 
-    const grad = this.ctx.createRadialGradient(cx, cy, 2, cx, cy, radiusPx);
-    grad.addColorStop(0, "rgba(128, 128, 128, 0.58)");
-    grad.addColorStop(0.65, "rgba(128, 128, 128, 0.25)");
+    const grad = this.ctx.createRadialGradient(cx, cy, 4, cx, cy, radiusPx);
+    grad.addColorStop(0, "rgba(128, 128, 128, 0.78)");
+    grad.addColorStop(0.65, "rgba(128, 128, 128, 0.42)");
     grad.addColorStop(1, "rgba(128, 128, 128, 0)");
 
     this.ctx.fillStyle = grad;
@@ -218,7 +218,7 @@ export class CreaseMapController {
     this.ctx.arc(cx, cy, radiusPx, 0, Math.PI * 2);
     this.ctx.fill();
 
-    this.creaseLevel = Math.max(0, this.creaseLevel - 2.4);
+    this.creaseLevel = Math.max(0, this.creaseLevel - 3.2);
     this.texture.needsUpdate = true;
   }
 

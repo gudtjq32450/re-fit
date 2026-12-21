@@ -4,6 +4,8 @@
     class="canvas-wrapper"
     :class="{
       'mode-pull': interactionMode === 'pull',
+      'mode-crumple': interactionMode === 'crumple',
+      'mode-smooth': interactionMode === 'smooth',
       'mode-orbit': interactionMode === 'orbit',
       dragging: isPointerDown,
     }"
@@ -400,6 +402,8 @@ function applyBrushAtEvent(event) {
   if (!clothMesh || !creaseController || !camera) return;
   updatePointerNdc(event);
   raycaster.setFromCamera(pointerNdc, camera);
+  // Cloth deforms every frame; refresh boundingSphere so raycast never misses moved vertices
+  clothMesh.geometry.computeBoundingSphere();
   const hits = raycaster.intersectObject(clothMesh, false);
   if (!hits.length) return;
 
@@ -411,8 +415,7 @@ function applyBrushAtEvent(event) {
   const retention = preset.creaseRetention ?? 0.6;
 
   if (props.interactionMode === "crumple") {
-    creaseController.stampCrumple(uv.x, uv.y, retention, 32);
-    // Add subtle localized physical pinch on fallback mesh so cloth visibly recoils
+    creaseController.stampCrumple(uv.x, uv.y, retention, 36);
     if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos) {
       const localPt = clothMesh.worldToLocal(hit.point.clone());
       const posAttr = clothMesh.geometry.attributes.position;
@@ -427,25 +430,33 @@ function applyBrushAtEvent(event) {
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq < radiusSq) {
           const w = 1 - Math.sqrt(dSq) / 0.24;
-          arr[ix] -= dx * 0.16 * w;
-          arr[ix + 1] -= dy * 0.16 * w;
-          arr[ix + 2] += (Math.sin(i * 1.7) * 0.032 + 0.012) * w * (0.6 + retention);
+          arr[ix] -= dx * 0.14 * w;
+          arr[ix + 1] -= dy * 0.14 * w;
+          arr[ix + 2] += (Math.sin(i * 1.7) * 0.036 + 0.014) * w * (0.6 + retention);
         }
       }
       posAttr.needsUpdate = true;
     } else if (simBackend.value === "nedo-webgpu" && nedoCloth) {
-      const { index, localPt } = findClosestVertexIndex(hit.point);
-      if (index >= 0) {
-        activeGrabHandle?.release?.();
-        activeGrabHandle = nedoCloth.grab(
-          { vertexIndex: index, radius: 0.18 },
-          [localPt.x, localPt.y, localPt.z + (Math.random() - 0.5) * 0.14],
-          { stiffness: 520, maxForce: 14, damping: 1.6 }
-        );
+      const localPt = clothMesh.worldToLocal(hit.point.clone());
+      if (!activeGrabHandle) {
+        const { index } = findClosestVertexIndex(hit.point);
+        if (index >= 0) {
+          activeGrabHandle = nedoCloth.grab(
+            { vertexIndex: index, radius: 0.18 },
+            [localPt.x, localPt.y, localPt.z + 0.05],
+            { stiffness: 520, maxForce: 14, damping: 1.6 }
+          );
+        }
+      } else {
+        activeGrabHandle.setTarget([
+          localPt.x,
+          localPt.y,
+          localPt.z + Math.sin(performance.now() * 0.02) * 0.06,
+        ]);
       }
     }
   } else if (props.interactionMode === "smooth") {
-    creaseController.stampSmooth(uv.x, uv.y, 40);
+    creaseController.stampSmooth(uv.x, uv.y, 44);
     if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos) {
       const localPt = clothMesh.worldToLocal(hit.point.clone());
       const posAttr = clothMesh.geometry.attributes.position;
@@ -459,7 +470,7 @@ function applyBrushAtEvent(event) {
         const dy = arr[ix + 1] - localPt.y;
         const dSq = dx * dx + dy * dy;
         if (dSq < radiusSq) {
-          const w = (1 - Math.sqrt(dSq) / 0.28) * 0.25;
+          const w = (1 - Math.sqrt(dSq) / 0.28) * 0.28;
           arr[ix] = THREE.MathUtils.lerp(arr[ix], rest[ix], w);
           arr[ix + 1] = THREE.MathUtils.lerp(arr[ix + 1], rest[ix + 1], w);
           arr[ix + 2] = THREE.MathUtils.lerp(arr[ix + 2], rest[ix + 2], w);
@@ -488,6 +499,7 @@ function onPointerDown(event) {
 
   updatePointerNdc(event);
   raycaster.setFromCamera(pointerNdc, camera);
+  clothMesh.geometry.computeBoundingSphere();
   const hits = raycaster.intersectObject(clothMesh, false);
   if (!hits.length) return;
 
@@ -514,6 +526,10 @@ function onPointerDown(event) {
 
 function onPointerMove(event) {
   if (!isPointerDown.value || !renderer || !camera) return;
+  if (event.pointerType === "mouse" && (event.buttons & 1) === 0) {
+    onPointerUp(event);
+    return;
+  }
 
   if (props.interactionMode === "orbit") {
     const dx = event.clientX - lastPointerX;
@@ -931,6 +947,10 @@ onBeforeUnmount(() => {
 }
 .canvas-wrapper.mode-pull.dragging {
   cursor: grabbing;
+}
+.canvas-wrapper.mode-crumple,
+.canvas-wrapper.mode-smooth {
+  cursor: crosshair;
 }
 .canvas-wrapper.mode-orbit {
   cursor: ew-resize;
