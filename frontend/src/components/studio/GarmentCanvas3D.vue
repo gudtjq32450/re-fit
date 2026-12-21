@@ -240,14 +240,16 @@ function applyFabricScalars() {
   if (!clothMaterial) return;
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
   const realFabric = getCachedPolyHavenFabric(props.fabricId);
-  const { roughnessMap } = realFabric || getFabricPBRMaps(preset.weaveType);
+  // IMPORTANT: Three.js multiplies material.roughness * roughnessMap.g.
+  // Low roughnessMap values make matte cotton/denim look like plastic, so apply
+  // roughnessMap only on glossy silk; matte fabrics use calibrated scalar roughness.
   clothMaterial.roughness = props.roughness;
-  clothMaterial.metalness = preset.metalness;
+  clothMaterial.metalness = 0.0;
   clothMaterial.sheen = preset.sheen;
   clothMaterial.sheenRoughness = preset.sheenRoughness;
-  // IMPORTANT: Three.js skips USE_BUMPMAP when normalMap is set (#elif in normal_fragment_maps)
+  clothMaterial.envMapIntensity = preset.envMapIntensity ?? 0.22;
   clothMaterial.normalMap = null;
-  clothMaterial.roughnessMap = roughnessMap;
+  clothMaterial.roughnessMap = props.fabricId === "silk" ? (realFabric?.roughnessMap || null) : null;
   clothMaterial.bumpScale = preset.bumpScale ?? 0.28;
   clothMaterial.needsUpdate = true;
 }
@@ -893,17 +895,16 @@ onMounted(async () => {
   printTexture = buildGarmentTexture(props.color, props.printingText, props.fabricId);
   creaseController = new CreaseMapController(256);
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
-  const { roughnessMap } = getFabricPBRMaps(preset.weaveType);
   clothMaterial = new THREE.MeshPhysicalMaterial({
     map: printTexture,
-    roughnessMap,
     // Keep normalMap null so Three.js runs #elif defined(USE_BUMPMAP) for live crumples
     bumpMap: creaseController.texture,
     bumpScale: preset.bumpScale ?? 0.28,
-    roughness: props.roughness,
-    metalness: preset.metalness,
+    roughness: preset.roughness ?? props.roughness,
+    metalness: 0.0,
     sheen: preset.sheen,
     sheenRoughness: preset.sheenRoughness,
+    envMapIntensity: preset.envMapIntensity ?? 0.22,
     side: THREE.DoubleSide,
   });
 
@@ -949,7 +950,7 @@ onMounted(async () => {
     (hdrTex) => {
       hdrTex.mapping = THREE.EquirectangularReflectionMapping;
       scene.environment = hdrTex;
-      scene.environmentIntensity = 0.72;
+      scene.environmentIntensity = 0.42;
       if (scene.environmentRotation) {
         scene.environmentRotation.y = THREE.MathUtils.degToRad(props.lightAngle);
       }
