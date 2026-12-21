@@ -1,0 +1,90 @@
+[
+  {
+    "id": "STREET_GORPCORE",
+    "parent_category": "스트릿",
+    "name": "고프코어",
+    "keywords": [
+      "아웃도어",
+      "나일론",
+      "테크",
+      "스트링"
+    ]
+  },
+  {
+    "id": "STREET_VINTAGE",
+    "parent_category": "스트릿",
+    "name": "빈티지 스트릿",
+    "keywords": [
+      "워싱",
+      "피그먼트",
+      "루즈핏",
+      "레트로"
+    ]
+  },
+  {
+    "id": "STREET_TECHWEAR",
+    "parent_category": "스트릿",
+    "name": "테크웨어",
+    "keywords": [
+      "다크",
+      "포켓",
+      "발수",
+      "기능성"
+    ]
+  },
+  {
+    "id": "ROCK_CHIC_GRUNGE",
+    "parent_category": "락시크",
+    "name": "그런지 락시크",
+    "keywords": [
+      "블랙",
+      "디스트로이",
+      "레이어드",
+      "레더"
+    ]
+  },
+  {
+    "id": "HIPHOP_OVERSIZED",
+    "parent_category": "힙합",
+    "name": "오버사이즈 힙합",
+    "keywords": [
+      "헤비코튼",
+      "박시",
+      "그래픽",
+      "드롭숄더"
+    ]
+  },
+  {
+    "id": "MODERN_MINIMAL",
+    "parent_category": "모던",
+    "name": "미니멀 컨템포러리",
+    "keywords": [
+      "무지",
+      "톤온톤",
+      "테일러드",
+      "클린"
+    ]
+  },
+  {
+    "id": "CASUAL_AMEKAJI",
+    "parent_category": "캐주얼",
+    "name": "아메카지 캐주얼",
+    "keywords": [
+      "워크웨어",
+      "데님",
+      "코튼",
+      "내추럴"
+    ]
+  },
+  {
+    "id": "CUTE_LOVELY",
+    "parent_category": "큐트",
+    "name": "러블리 키치",
+    "keywords": [
+      "파스텔",
+      "포인트",
+      "크롭",
+      "자수"
+    ]
+  }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "garment_type": "TSHIRT",
+    "name": "오버핏 그래픽 티셔츠",
+    "base_labor_cost": 12000,
+    "model_glb_url": ""
+  },
+  {
+    "garment_type": "SWEATSHIRT",
+    "name": "헤비웨이트 맨투맨",
+    "base_labor_cost": 18000,
+    "model_glb_url": ""
+  },
+  {
+    "garment_type": "HOODIE",
+    "name": "빅후드 풀오버 후드티",
+    "base_labor_cost": 24000,
+    "model_glb_url": ""
+  },
+  {
+    "garment_type": "WINDBREAKER",
+    "name": "유틸리티 바람막이",
+    "base_labor_cost": 32000,
+    "model_glb_url": ""
+  },
+  {
+    "garment_type": "PADDING",
+    "name": "숏 푸퍼 패딩",
+    "base_labor_cost": 48000,
+    "model_glb_url": ""
+  },
+  {
+    "garment_type": "COAT",
+    "name": "세미오버 발마칸 코트",
+    "base_labor_cost": 54000,
+    "model_glb_url": ""
+  }
+]

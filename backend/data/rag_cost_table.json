@@ -1,0 +1,49 @@
+{
+  "version": "2026-12",
+  "currency": "KRW",
+  "base_labor_cost": {
+    "TSHIRT": 12000,
+    "SWEATSHIRT": 18000,
+    "HOODIE": 24000,
+    "WINDBREAKER": 32000,
+    "PADDING": 48000,
+    "COAT": 54000
+  },
+  "fabric_unit_cost": {
+    "silk": 28000,
+    "linen": 22000,
+    "cotton": 16000,
+    "heavyCotton": 24000,
+    "denim": 26000,
+    "canvas": 27000
+  },
+  "options": {
+    "double_layered": 14000,
+    "oversized_hood": 4000,
+    "printing_dtg": 6000,
+    "embroidery": 9000,
+    "custom_woven_label": 2500
+  },
+  "volume_discount": [
+    {
+      "min_qty": 1,
+      "factor": 1.45,
+      "label": "소량 샘플 (1~49벌)"
+    },
+    {
+      "min_qty": 50,
+      "factor": 1.15,
+      "label": "미니 공구 (50~99벌)"
+    },
+    {
+      "min_qty": 100,
+      "factor": 1.0,
+      "label": "표준 공구 (100~299벌)"
+    },
+    {
+      "min_qty": 300,
+      "factor": 0.88,
+      "label": "대량 생산 (300벌 이상)"
+    }
+  ]
+}

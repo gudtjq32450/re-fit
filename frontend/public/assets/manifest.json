@@ -1,0 +1,29 @@
+{
+  "source": "Poly Haven (CC0 1.0 Public Domain)",
+  "hdris": {
+    "studio": "/assets/hdri/brown_photostudio_02_1k.hdr",
+    "studio_cool": "/assets/hdri/blue_photo_studio_1k.hdr"
+  },
+  "fabrics": {
+    "cotton": {
+      "map": "/assets/textures/cotton/map.jpg",
+      "roughnessMap": "/assets/textures/cotton/roughnessMap.jpg",
+      "normalMap": "/assets/textures/cotton/normalMap.jpg"
+    },
+    "denim": {
+      "map": "/assets/textures/denim/map.jpg",
+      "roughnessMap": "/assets/textures/denim/roughnessMap.jpg",
+      "normalMap": "/assets/textures/denim/normalMap.jpg"
+    },
+    "silk": {
+      "map": "/assets/textures/silk/map.jpg",
+      "roughnessMap": "/assets/textures/silk/roughnessMap.jpg",
+      "normalMap": "/assets/textures/silk/normalMap.jpg"
+    },
+    "heavyCotton": {
+      "map": "/assets/textures/heavyCotton/map.jpg",
+      "roughnessMap": "/assets/textures/heavyCotton/roughnessMap.jpg",
+      "normalMap": "/assets/textures/heavyCotton/normalMap.jpg"
+    }
+  }
+}

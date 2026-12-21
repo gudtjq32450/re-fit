@@ -1,0 +1,80 @@
+[
+  {
+    "id": "silk",
+    "name": "실크 (Silk)",
+    "gsm_weight": 120,
+    "thickness_level": 1,
+    "wrinkle_level": 2,
+    "cost_per_unit": 28000,
+    "fiber_taxonomy": "Natural / Protein / Satin weave",
+    "reference_note": "Relative stiffness calibrated from Wang (2011) & Fabric-101 concepts (approximate)",
+    "pbr_textures": {
+      "map": "/assets/textures/silk/map.jpg",
+      "roughnessMap": "/assets/textures/silk/roughnessMap.jpg"
+    }
+  },
+  {
+    "id": "linen",
+    "name": "린넨 (Linen)",
+    "gsm_weight": 165,
+    "thickness_level": 2,
+    "wrinkle_level": 5,
+    "cost_per_unit": 22000,
+    "fiber_taxonomy": "Natural / Bast / Plain slub weave",
+    "reference_note": "High residual crease retention (approximate simulation parameter)",
+    "pbr_textures": {}
+  },
+  {
+    "id": "cotton",
+    "name": "코튼 (Cotton)",
+    "gsm_weight": 200,
+    "thickness_level": 2,
+    "wrinkle_level": 3,
+    "cost_per_unit": 16000,
+    "fiber_taxonomy": "Natural / Seed / Plain jersey weave",
+    "reference_note": "Balanced drape and recovery baseline",
+    "pbr_textures": {
+      "map": "/assets/textures/cotton/map.jpg",
+      "roughnessMap": "/assets/textures/cotton/roughnessMap.jpg"
+    }
+  },
+  {
+    "id": "heavyCotton",
+    "name": "헤비 코튼 (Heavy Cotton)",
+    "gsm_weight": 480,
+    "thickness_level": 4,
+    "wrinkle_level": 2,
+    "cost_per_unit": 24000,
+    "fiber_taxonomy": "Natural / Seed / Loopback French terry",
+    "reference_note": "High volume retention for hoodies & sweatshirts",
+    "pbr_textures": {
+      "map": "/assets/textures/heavyCotton/map.jpg",
+      "roughnessMap": "/assets/textures/heavyCotton/roughnessMap.jpg"
+    }
+  },
+  {
+    "id": "denim",
+    "name": "데님 (Denim)",
+    "gsm_weight": 400,
+    "thickness_level": 5,
+    "wrinkle_level": 3,
+    "cost_per_unit": 26000,
+    "fiber_taxonomy": "Natural / Seed / 3x1 Twill weave",
+    "reference_note": "High bending stiffness relative to cotton/silk",
+    "pbr_textures": {
+      "map": "/assets/textures/denim/map.jpg",
+      "roughnessMap": "/assets/textures/denim/roughnessMap.jpg"
+    }
+  },
+  {
+    "id": "canvas",
+    "name": "캔버스 (Canvas)",
+    "gsm_weight": 500,
+    "thickness_level": 5,
+    "wrinkle_level": 4,
+    "cost_per_unit": 27000,
+    "fiber_taxonomy": "Natural / Duck basket weave",
+    "reference_note": "Stiff workwear outerwear approximation",
+    "pbr_textures": {}
+  }
+]
