@@ -114,8 +114,8 @@ let fpsLastReport = performance.now();
 
 function buildGarmentTexture(colorHex, text, fabricId) {
   const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 1024;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext("2d");
 
   // Base dye color
@@ -126,35 +126,35 @@ function buildGarmentTexture(colorHex, text, fabricId) {
   const grainAlpha = fabricId === "silk" ? 0.03 : fabricId === "linen" ? 0.1 : 0.06;
   ctx.strokeStyle = `rgba(255, 255, 255, ${grainAlpha})`;
   ctx.lineWidth = 1;
-  for (let i = 0; i < 1024; i += 8) {
+  for (let i = 0; i < 512; i += 8) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
-    ctx.lineTo(i, 1024);
+    ctx.lineTo(i, 512);
     ctx.stroke();
   }
   ctx.strokeStyle = `rgba(0, 0, 0, ${grainAlpha})`;
-  for (let j = 0; j < 1024; j += 8) {
+  for (let j = 0; j < 512; j += 8) {
     ctx.beginPath();
     ctx.moveTo(0, j);
-    ctx.lineTo(1024, j);
+    ctx.lineTo(512, j);
     ctx.stroke();
   }
 
   // Subtle center collar shadow / seam accent
-  const grad = ctx.createLinearGradient(0, 0, 0, 1024);
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
   grad.addColorStop(0, "rgba(0,0,0,0.16)");
   grad.addColorStop(0.18, "rgba(0,0,0,0)");
   grad.addColorStop(1, "rgba(0,0,0,0.22)");
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.fillRect(0, 0, 512, 512);
 
   // Hem stitch line near bottom
-  ctx.setLineDash([12, 8]);
+  ctx.setLineDash([6, 4]);
   ctx.strokeStyle = "rgba(255,255,255,0.22)";
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(24, 946);
-  ctx.lineTo(1000, 946);
+  ctx.moveTo(12, 473);
+  ctx.lineTo(500, 473);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -162,20 +162,19 @@ function buildGarmentTexture(colorHex, text, fabricId) {
   if (text && text.trim()) {
     ctx.save();
     ctx.fillStyle = "rgba(248, 250, 252, 0.94)";
-    ctx.font = "800 108px Inter, Pretendard, sans-serif";
+    ctx.font = "800 54px Inter, Pretendard, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(text.trim(), 512, 410);
+    ctx.fillText(text.trim(), 256, 205);
 
     ctx.fillStyle = "rgba(56, 189, 248, 0.85)";
-    ctx.font = "600 28px Inter, Pretendard, sans-serif";
-    ctx.fillText("DON'T FIT IN. RE:FIT.", 512, 495);
+    ctx.font = "600 14px Inter, Pretendard, sans-serif";
+    ctx.fillText("DON'T FIT IN. RE:FIT.", 256, 248);
     ctx.restore();
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
   texture.needsUpdate = true;
   return texture;
 }
@@ -194,18 +193,26 @@ function applyLightingPreset() {
   lightRig.rotation.y = THREE.MathUtils.degToRad(props.lightAngle);
 }
 
-function applyFabricVisuals() {
+function applyFabricScalars() {
   if (!clothMaterial) return;
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
   clothMaterial.roughness = props.roughness;
   clothMaterial.metalness = preset.metalness;
   clothMaterial.sheen = preset.sheen;
   clothMaterial.sheenRoughness = preset.sheenRoughness;
+}
 
+function applyFabricTexture() {
+  if (!clothMaterial) return;
   if (printTexture) printTexture.dispose();
   printTexture = buildGarmentTexture(props.color, props.printingText, props.fabricId);
   clothMaterial.map = printTexture;
   clothMaterial.needsUpdate = true;
+}
+
+function applyFabricVisuals() {
+  applyFabricScalars();
+  applyFabricTexture();
 }
 
 function applyGarmentScale() {
@@ -249,8 +256,9 @@ function stepFallbackCloth(dt, elapsedSec) {
   const wind = props.windStrength + windPulseEnergy;
   const invMassStep = dt * dt;
 
-  for (let i = 0; i < pos.length / 3; i++) {
-    if (fallbackPinnedSet.has(i)) continue;
+  const vCount = pos.length / 3;
+  for (let i = 0; i < vCount; i++) {
+    if (fallbackPinnedSet[i]) continue;
     const ix = i * 3;
     const x = pos[ix];
     const y = pos[ix + 1];
@@ -276,7 +284,7 @@ function stepFallbackCloth(dt, elapsedSec) {
   }
 
   // Soft grab target in CPU fallback mode
-  if (fallbackGrabIndex >= 0 && !fallbackPinnedSet.has(fallbackGrabIndex)) {
+  if (fallbackGrabIndex >= 0 && !fallbackPinnedSet[fallbackGrabIndex]) {
     const ix = fallbackGrabIndex * 3;
     pos[ix] = THREE.MathUtils.lerp(pos[ix], fallbackGrabTarget.x, 0.65);
     pos[ix + 1] = THREE.MathUtils.lerp(pos[ix + 1], fallbackGrabTarget.y, 0.65);
@@ -284,7 +292,7 @@ function stepFallbackCloth(dt, elapsedSec) {
   }
 
   const stiffnessRatio = Math.min(1, 0.65 + preset.physics.triKe / 90);
-  const iterations = Math.min(10, Math.max(4, props.solverIterations));
+  const iterations = Math.min(6, Math.max(3, props.solverIterations));
   for (let iter = 0; iter < iterations; iter++) {
     for (let c = 0; c < fallbackConstraints.length; c++) {
       const [i0, i1, restLen] = fallbackConstraints[c];
@@ -295,8 +303,8 @@ function stepFallbackCloth(dt, elapsedSec) {
       const dz = pos[b + 2] - pos[a + 2];
       const dist = Math.hypot(dx, dy, dz) || 1e-6;
       const diff = ((dist - restLen) / dist) * stiffnessRatio;
-      const p0 = fallbackPinnedSet.has(i0);
-      const p1 = fallbackPinnedSet.has(i1);
+      const p0 = fallbackPinnedSet[i0];
+      const p1 = fallbackPinnedSet[i1];
       if (p0 && p1) continue;
       if (p0) {
         pos[b] -= dx * diff;
@@ -322,14 +330,19 @@ function stepFallbackCloth(dt, elapsedSec) {
   clothMesh.geometry.computeVertexNormals();
 }
 
+let windWasZero = false;
 function applyNedoWind(elapsedSec) {
   if (!nedoCloth || !externalForceBuf) return;
   const wind = props.windStrength + windPulseEnergy;
   if (wind <= 0.001) {
-    externalForceBuf.fill(0);
-    nedoCloth.setExternalForces(externalForceBuf);
+    if (!windWasZero) {
+      externalForceBuf.fill(0);
+      nedoCloth.setExternalForces(externalForceBuf);
+      windWasZero = true;
+    }
     return;
   }
+  windWasZero = false;
   const pos = clothData.positions;
   for (let i = 0; i < clothData.vertexCount; i++) {
     const ix = i * 3;
@@ -489,12 +502,12 @@ async function initSimulation() {
   try {
     const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
     nedoWorld = await createWorld({
-      fixedDt: 1 / 300,
-      maxSubsteps: 4,
-      solverIterations: props.solverIterations,
+      fixedDt: 1 / 180,
+      maxSubsteps: 2,
+      solverIterations: Math.min(4, props.solverIterations),
       precision: "auto",
-      contact: { refreshMode: "dat-exact" },
-      preloadPipelines: ["cloth", "selfContact", "skinning"],
+      contact: { refreshMode: "substep" },
+      preloadPipelines: ["cloth", "skinning"],
     });
 
     nedoCloth = nedoWorld.addCloth({
@@ -502,6 +515,7 @@ async function initSimulation() {
       triangles: clothData.triangles,
       pinnedVertices: clothData.pinnedVertices,
       material: preset.physics,
+      selfContact: false,
     });
 
     // Floor plane safely below hanging garment
@@ -548,9 +562,9 @@ onMounted(async () => {
   camera.position.set(0, 0.85, 2.35);
   camera.lookAt(0, 0.68, 0);
 
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   renderer.setSize(el.clientWidth, el.clientHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -564,7 +578,7 @@ onMounted(async () => {
   keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
   keyLight.position.set(2.2, 3.2, 2.6);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.mapSize.set(512, 512);
   lightRig.add(keyLight);
 
   rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
@@ -634,7 +648,10 @@ onMounted(async () => {
 
   // Fallback solver buffers ready immediately for zero blank frames
   fallbackPrevPos = new Float32Array(clothData.positions);
-  fallbackPinnedSet = new Set(clothData.pinnedVertices);
+  fallbackPinnedSet = new Uint8Array(clothData.vertexCount);
+  for (let i = 0; i < clothData.pinnedVertices.length; i++) {
+    fallbackPinnedSet[clothData.pinnedVertices[i]] = 1;
+  }
   fallbackConstraints = buildFallbackConstraints(clothData.positions, clothData.triangles);
 
   applyLightingPreset();
@@ -708,9 +725,16 @@ watch(
 );
 
 watch(
-  () => [props.color, props.roughness, props.printingText],
+  () => props.roughness,
   () => {
-    applyFabricVisuals();
+    applyFabricScalars();
+  }
+);
+
+watch(
+  () => [props.color, props.printingText],
+  () => {
+    applyFabricTexture();
   }
 );
 

@@ -10,8 +10,8 @@ import { createClothGrid } from "nedo-web-sim";
 export function buildHangingGarmentCloth({
   width = 1.05,
   height = 1.28,
-  segmentsX = 24,
-  segmentsY = 28,
+  segmentsX = 16,
+  segmentsY = 18,
   centerY = 0.72,
 } = {}) {
   const grid = createClothGrid({
