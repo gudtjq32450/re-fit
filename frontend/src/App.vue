@@ -3,8 +3,8 @@
     <header class="navbar">
       <RouterLink to="/" class="brand">RE:FIT</RouterLink>
       <nav>
-        <RouterLink to="/">홈</RouterLink>
-        <RouterLink to="/studio">3D 스튜디오</RouterLink>
+        <RouterLink to="/">HOME</RouterLink>
+        <RouterLink to="/studio">STUDIO</RouterLink>
       </nav>
     </header>
     <main>
@@ -15,25 +15,40 @@
 
 <style scoped>
 .navbar {
+  height: var(--rf-header-h);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 32px;
-  border-bottom: 1px solid #1e293b;
+  padding: 0 20px;
+  background: #000005;
+  border-bottom: 1px solid var(--rf-border);
 }
 .brand {
-  font-size: 1.3rem;
-  font-weight: 800;
-  color: #f8fafc;
+  font-family: var(--rf-font-display);
+  font-size: 1rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: var(--rf-accent);
   text-decoration: none;
 }
 nav {
   display: flex;
-  gap: 20px;
+  gap: 18px;
 }
 nav a {
-  color: #cbd5e1;
+  font-family: var(--rf-font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--rf-muted);
   text-decoration: none;
-  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 4px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+nav a:hover,
+nav a.router-link-active {
+  color: var(--rf-accent);
+  background: var(--rf-accent-soft);
 }
 </style>

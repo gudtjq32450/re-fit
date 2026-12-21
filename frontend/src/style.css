@@ -1,9 +1,46 @@
+:root {
+  --rf-bg: #05050b;
+  --rf-surface: #0a0a0f;
+  --rf-surface-2: #111118;
+  --rf-surface-3: #1a1a24;
+  --rf-border: rgba(34, 232, 222, 0.16);
+  --rf-border-strong: rgba(34, 232, 222, 0.45);
+  --rf-accent: #22e8de;
+  --rf-accent-soft: rgba(34, 232, 222, 0.12);
+  --rf-highlight: #c86bff;
+  --rf-warn: #f59e0b;
+  --rf-fg: #e6f7ff;
+  --rf-muted: #8a8a96;
+  --rf-header-h: 52px;
+  --rf-font-display: "Orbitron", "Helvetica Neue", sans-serif;
+  --rf-font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
 * {
   box-sizing: border-box;
 }
-body {
+
+html,
+body,
+#app {
   margin: 0;
-  background: #020617;
-  color: #f8fafc;
+  padding: 0;
+  background: var(--rf-bg);
+  color: var(--rf-fg);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--rf-surface);
+}
+::-webkit-scrollbar-thumb {
+  background: #2a2a38;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--rf-accent);
 }
