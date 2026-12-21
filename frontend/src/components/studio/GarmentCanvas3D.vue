@@ -1,141 +1,832 @@
 <template>
-  <div ref="containerRef" class="canvas-wrapper"></div>
+  <div
+    ref="containerRef"
+    class="canvas-wrapper"
+    :class="{
+      'mode-pull': interactionMode === 'pull',
+      'mode-orbit': interactionMode === 'orbit',
+      dragging: isPointerDown,
+    }"
+  >
+    <div class="hud-top">
+      <span class="engine-badge" :class="backendClass">
+        <span class="dot"></span>
+        {{ badgeLabel }}
+      </span>
+      <span class="hint-pill">
+        {{ interactionMode === "pull" ? "천 위를 드래그해 당겨보세요" : "드래그해 360° 회전하세요" }}
+      </span>
+    </div>
+
+    <div class="hud-bottom">
+      <span>{{ stats.vertices.toLocaleString() }} verts · {{ stats.triangles.toLocaleString() }} tris</span>
+      <span>{{ stats.fps }} FPS</span>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as THREE from "three";
+import { createWorld, probeCapabilities } from "nedo-web-sim";
+import { createThreeBinding, createGeometryFromCloth } from "nedo-web-sim/three";
+import {
+  FABRIC_PRESET_MAP,
+  LIGHTING_PRESET_MAP,
+  SIZE_SCALE,
+} from "../../studio/fabricPresets";
+import { buildHangingGarmentCloth } from "../../studio/garmentMesh";
 
 const props = defineProps({
+  fabricId: { type: String, default: "heavyCotton" },
   color: { type: String, default: "#1f2937" },
-  roughness: { type: Number, default: 0.78 },
+  roughness: { type: Number, default: 0.85 },
   size: { type: String, default: "L" },
   printingText: { type: String, default: "RE:FIT" },
-  oversizedHood: { type: Boolean, default: true },
+  lightingPreset: { type: String, default: "studio" },
+  lightAngle: { type: Number, default: 35 },
+  garmentAngle: { type: Number, default: 0 },
+  interactionMode: { type: String, default: "pull" },
+  windStrength: { type: Number, default: 0.25 },
+  solverIterations: { type: Number, default: 5 },
 });
 
+const emit = defineEmits(["status-change", "stats-update", "update:garmentAngle"]);
+
 const containerRef = ref(null);
-let renderer, scene, camera, garmentGroup, bodyMaterial, printMesh, animId;
+const simBackend = ref("initializing");
+const isPointerDown = ref(false);
+const stats = ref({ fps: 0, vertices: 0, triangles: 0 });
 
-const SIZE_SCALE = {
-  XS: [0.86, 0.9, 0.88],
-  S: [0.92, 0.94, 0.93],
-  M: [0.97, 0.98, 0.97],
-  L: [1.0, 1.0, 1.0],
-  XL: [1.07, 1.04, 1.06],
-  "2XL": [1.14, 1.08, 1.12],
-  "3XL": [1.22, 1.12, 1.18],
-};
+const backendClass = computed(() => {
+  if (simBackend.value === "nedo-webgpu") return "is-nedo";
+  if (simBackend.value === "cpu-fallback") return "is-fallback";
+  return "is-init";
+});
 
-function makePrintTexture(text) {
+const badgeLabel = computed(() => {
+  if (simBackend.value === "nedo-webgpu") return "NeDO WebGPU · 114K GNN";
+  if (simBackend.value === "cpu-fallback") return "CPU Fallback · WebGPU 미지원";
+  return "엔진 초기화 중...";
+});
+
+// Three.js objects
+let renderer;
+let scene;
+let camera;
+let garmentPivot;
+let clothMesh;
+let clothMaterial;
+let lightRig;
+let ambientLight;
+let keyLight;
+let rimLight;
+let printTexture;
+let resizeObserver;
+let animId = 0;
+
+// Simulation objects
+let clothData;
+let nedoWorld = null;
+let nedoCloth = null;
+let nedoBinding = null;
+let externalForceBuf = null;
+let activeGrabHandle = null;
+let windPulseEnergy = 0;
+
+// Fallback CPU Verlet state
+let fallbackPrevPos = null;
+let fallbackPinnedSet = null;
+let fallbackConstraints = [];
+let fallbackGrabIndex = -1;
+let fallbackGrabTarget = new THREE.Vector3();
+
+// Pointer / Raycaster
+const raycaster = new THREE.Raycaster();
+const pointerNdc = new THREE.Vector2();
+const dragPlane = new THREE.Plane();
+const dragPoint = new THREE.Vector3();
+let lastPointerX = 0;
+let lastFrameTime = performance.now();
+let fpsAccum = 0;
+let fpsFrames = 0;
+let fpsLastReport = performance.now();
+
+function buildGarmentTexture(colorHex, text, fabricId) {
   const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = 1024;
+  canvas.height = 1024;
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "#f9fafb";
-  ctx.font = "bold 64px sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(text || "", 256, 128);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
+
+  // Base dye color
+  ctx.fillStyle = colorHex || "#1f2937";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle procedural weave grain so folds read clearly under lighting
+  const grainAlpha = fabricId === "silk" ? 0.03 : fabricId === "linen" ? 0.1 : 0.06;
+  ctx.strokeStyle = `rgba(255, 255, 255, ${grainAlpha})`;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 1024; i += 8) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 1024);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = `rgba(0, 0, 0, ${grainAlpha})`;
+  for (let j = 0; j < 1024; j += 8) {
+    ctx.beginPath();
+    ctx.moveTo(0, j);
+    ctx.lineTo(1024, j);
+    ctx.stroke();
+  }
+
+  // Subtle center collar shadow / seam accent
+  const grad = ctx.createLinearGradient(0, 0, 0, 1024);
+  grad.addColorStop(0, "rgba(0,0,0,0.16)");
+  grad.addColorStop(0.18, "rgba(0,0,0,0)");
+  grad.addColorStop(1, "rgba(0,0,0,0.22)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Hem stitch line near bottom
+  ctx.setLineDash([12, 8]);
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(24, 946);
+  ctx.lineTo(1000, 946);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Custom printing artwork
+  if (text && text.trim()) {
+    ctx.save();
+    ctx.fillStyle = "rgba(248, 250, 252, 0.94)";
+    ctx.font = "800 108px Inter, Pretendard, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text.trim(), 512, 410);
+
+    ctx.fillStyle = "rgba(56, 189, 248, 0.85)";
+    ctx.font = "600 28px Inter, Pretendard, sans-serif";
+    ctx.fillText("DON'T FIT IN. RE:FIT.", 512, 495);
+    ctx.restore();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
 }
 
-onMounted(() => {
+function applyLightingPreset() {
+  const preset = LIGHTING_PRESET_MAP[props.lightingPreset] || LIGHTING_PRESET_MAP.studio;
+  if (!scene || !renderer) return;
+  scene.background = new THREE.Color(preset.background);
+  renderer.toneMappingExposure = preset.exposure;
+  ambientLight.color.set(preset.ambientColor);
+  ambientLight.intensity = preset.ambientIntensity;
+  keyLight.color.set(preset.keyColor);
+  keyLight.intensity = preset.keyIntensity;
+  rimLight.color.set(preset.rimColor);
+  rimLight.intensity = preset.rimIntensity;
+  lightRig.rotation.y = THREE.MathUtils.degToRad(props.lightAngle);
+}
+
+function applyFabricVisuals() {
+  if (!clothMaterial) return;
+  const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  clothMaterial.roughness = props.roughness;
+  clothMaterial.metalness = preset.metalness;
+  clothMaterial.sheen = preset.sheen;
+  clothMaterial.sheenRoughness = preset.sheenRoughness;
+
+  if (printTexture) printTexture.dispose();
+  printTexture = buildGarmentTexture(props.color, props.printingText, props.fabricId);
+  clothMaterial.map = printTexture;
+  clothMaterial.needsUpdate = true;
+}
+
+function applyGarmentScale() {
+  if (!garmentPivot) return;
+  const [sx, sy, sz] = SIZE_SCALE[props.size] || [1, 1, 1];
+  garmentPivot.scale.set(sx, sy, sz);
+}
+
+function buildFallbackConstraints(positions, triangles) {
+  const seen = new Set();
+  const list = [];
+  const addEdge = (a, b) => {
+    const i0 = Math.min(a, b);
+    const i1 = Math.max(a, b);
+    const key = `${i0}_${i1}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const dx = positions[i0 * 3] - positions[i1 * 3];
+    const dy = positions[i0 * 3 + 1] - positions[i1 * 3 + 1];
+    const dz = positions[i0 * 3 + 2] - positions[i1 * 3 + 2];
+    list.push([i0, i1, Math.hypot(dx, dy, dz)]);
+  };
+  for (let i = 0; i < triangles.length; i += 3) {
+    const a = triangles[i];
+    const b = triangles[i + 1];
+    const c = triangles[i + 2];
+    addEdge(a, b);
+    addEdge(b, c);
+    addEdge(c, a);
+  }
+  return list;
+}
+
+function stepFallbackCloth(dt, elapsedSec) {
+  if (!clothMesh || !fallbackPrevPos) return;
+  const posAttr = clothMesh.geometry.attributes.position;
+  const pos = posAttr.array;
+  const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  const damping = Math.max(0.92, Math.min(0.985, 0.968 + (preset.physics.dampingRate - 0.2) * 0.03));
+  const gravity = -9.81 * (0.65 + preset.physics.density);
+  const wind = props.windStrength + windPulseEnergy;
+  const invMassStep = dt * dt;
+
+  for (let i = 0; i < pos.length / 3; i++) {
+    if (fallbackPinnedSet.has(i)) continue;
+    const ix = i * 3;
+    const x = pos[ix];
+    const y = pos[ix + 1];
+    const z = pos[ix + 2];
+    const vx = (x - fallbackPrevPos[ix]) * damping;
+    const vy = (y - fallbackPrevPos[ix + 1]) * damping;
+    const vz = (z - fallbackPrevPos[ix + 2]) * damping;
+
+    fallbackPrevPos[ix] = x;
+    fallbackPrevPos[ix + 1] = y;
+    fallbackPrevPos[ix + 2] = z;
+
+    const gust =
+      (Math.sin(elapsedSec * 2.2 + y * 3.1 + x * 1.9) * 0.6 +
+        Math.cos(elapsedSec * 3.7 + x * 2.8) * 0.4 +
+        0.35) *
+      wind *
+      (2.4 / Math.max(0.18, preset.physics.density * 3.2));
+
+    pos[ix] = x + vx + gust * 0.35 * invMassStep;
+    pos[ix + 1] = y + vy + gravity * invMassStep;
+    pos[ix + 2] = z + vz + gust * 2.2 * invMassStep;
+  }
+
+  // Soft grab target in CPU fallback mode
+  if (fallbackGrabIndex >= 0 && !fallbackPinnedSet.has(fallbackGrabIndex)) {
+    const ix = fallbackGrabIndex * 3;
+    pos[ix] = THREE.MathUtils.lerp(pos[ix], fallbackGrabTarget.x, 0.65);
+    pos[ix + 1] = THREE.MathUtils.lerp(pos[ix + 1], fallbackGrabTarget.y, 0.65);
+    pos[ix + 2] = THREE.MathUtils.lerp(pos[ix + 2], fallbackGrabTarget.z, 0.65);
+  }
+
+  const stiffnessRatio = Math.min(1, 0.65 + preset.physics.triKe / 90);
+  const iterations = Math.min(10, Math.max(4, props.solverIterations));
+  for (let iter = 0; iter < iterations; iter++) {
+    for (let c = 0; c < fallbackConstraints.length; c++) {
+      const [i0, i1, restLen] = fallbackConstraints[c];
+      const a = i0 * 3;
+      const b = i1 * 3;
+      const dx = pos[b] - pos[a];
+      const dy = pos[b + 1] - pos[a + 1];
+      const dz = pos[b + 2] - pos[a + 2];
+      const dist = Math.hypot(dx, dy, dz) || 1e-6;
+      const diff = ((dist - restLen) / dist) * stiffnessRatio;
+      const p0 = fallbackPinnedSet.has(i0);
+      const p1 = fallbackPinnedSet.has(i1);
+      if (p0 && p1) continue;
+      if (p0) {
+        pos[b] -= dx * diff;
+        pos[b + 1] -= dy * diff;
+        pos[b + 2] -= dz * diff;
+      } else if (p1) {
+        pos[a] += dx * diff;
+        pos[a + 1] += dy * diff;
+        pos[a + 2] += dz * diff;
+      } else {
+        const half = diff * 0.5;
+        pos[a] += dx * half;
+        pos[a + 1] += dy * half;
+        pos[a + 2] += dz * half;
+        pos[b] -= dx * half;
+        pos[b + 1] -= dy * half;
+        pos[b + 2] -= dz * half;
+      }
+    }
+  }
+
+  posAttr.needsUpdate = true;
+  clothMesh.geometry.computeVertexNormals();
+}
+
+function applyNedoWind(elapsedSec) {
+  if (!nedoCloth || !externalForceBuf) return;
+  const wind = props.windStrength + windPulseEnergy;
+  if (wind <= 0.001) {
+    externalForceBuf.fill(0);
+    nedoCloth.setExternalForces(externalForceBuf);
+    return;
+  }
+  const pos = clothData.positions;
+  for (let i = 0; i < clothData.vertexCount; i++) {
+    const ix = i * 3;
+    const x = pos[ix];
+    const y = pos[ix + 1];
+    const wave =
+      Math.sin(elapsedSec * 2.1 + y * 3.2 + x * 1.8) * 0.55 +
+      Math.cos(elapsedSec * 3.5 + x * 2.7) * 0.45 +
+      0.3;
+    externalForceBuf[ix] = wave * wind * 0.0025;
+    externalForceBuf[ix + 1] = 0;
+    externalForceBuf[ix + 2] = wave * wind * 0.014;
+  }
+  nedoCloth.setExternalForces(externalForceBuf);
+}
+
+function findClosestVertexIndex(worldPoint) {
+  const localPt = clothMesh.worldToLocal(worldPoint.clone());
+  const arr = clothMesh.geometry.attributes.position.array;
+  let bestIdx = -1;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < arr.length / 3; i++) {
+    const dx = arr[i * 3] - localPt.x;
+    const dy = arr[i * 3 + 1] - localPt.y;
+    const dz = arr[i * 3 + 2] - localPt.z;
+    const dSq = dx * dx + dy * dy + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestIdx = i;
+    }
+  }
+  return { index: bestIdx, localPt };
+}
+
+function updatePointerNdc(event) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+}
+
+function onPointerDown(event) {
+  if (!renderer || !camera || !clothMesh) return;
+  isPointerDown.value = true;
+  lastPointerX = event.clientX;
+  renderer.domElement.setPointerCapture?.(event.pointerId);
+
+  if (props.interactionMode !== "pull") return;
+
+  updatePointerNdc(event);
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObject(clothMesh, false);
+  if (!hits.length) return;
+
+  const hitPoint = hits[0].point.clone();
+  const camDir = new THREE.Vector3();
+  camera.getWorldDirection(camDir);
+  dragPlane.setFromNormalAndCoplanarPoint(camDir, hitPoint);
+
+  const { index, localPt } = findClosestVertexIndex(hitPoint);
+  if (index < 0) return;
+
+  if (simBackend.value === "nedo-webgpu" && nedoCloth) {
+    activeGrabHandle?.release?.();
+    activeGrabHandle = nedoCloth.grab(
+      { vertexIndex: index, radius: 0.14 },
+      [localPt.x, localPt.y, localPt.z],
+      { stiffness: 650, maxForce: 18, damping: 1.5 }
+    );
+  } else {
+    fallbackGrabIndex = index;
+    fallbackGrabTarget.copy(localPt);
+  }
+}
+
+function onPointerMove(event) {
+  if (!isPointerDown.value || !renderer || !camera) return;
+
+  if (props.interactionMode === "orbit") {
+    const dx = event.clientX - lastPointerX;
+    lastPointerX = event.clientX;
+    const nextAngle = ((props.garmentAngle + dx * 0.6) % 360 + 360) % 360;
+    emit("update:garmentAngle", Math.round(nextAngle));
+    return;
+  }
+
+  if (!activeGrabHandle && fallbackGrabIndex < 0) return;
+
+  updatePointerNdc(event);
+  raycaster.setFromCamera(pointerNdc, camera);
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
+
+  const localPt = clothMesh.worldToLocal(dragPoint.clone());
+  if (simBackend.value === "nedo-webgpu" && activeGrabHandle) {
+    activeGrabHandle.setTarget([localPt.x, localPt.y, localPt.z]);
+  } else if (fallbackGrabIndex >= 0) {
+    fallbackGrabTarget.copy(localPt);
+  }
+}
+
+function onPointerUp(event) {
+  isPointerDown.value = false;
+  renderer?.domElement?.releasePointerCapture?.(event.pointerId);
+  if (activeGrabHandle) {
+    activeGrabHandle.release();
+    activeGrabHandle = null;
+  }
+  fallbackGrabIndex = -1;
+}
+
+function triggerWindPulse() {
+  windPulseEnergy = 0.85;
+}
+
+function resetCloth() {
+  windPulseEnergy = 0;
+  if (activeGrabHandle) {
+    activeGrabHandle.release();
+    activeGrabHandle = null;
+  }
+  fallbackGrabIndex = -1;
+
+  if (simBackend.value === "nedo-webgpu" && nedoCloth) {
+    nedoCloth.reset(new Float32Array(clothData.restPositions));
+    nedoBinding?.update?.();
+    return;
+  }
+
+  if (clothMesh && fallbackPrevPos) {
+    const posAttr = clothMesh.geometry.attributes.position;
+    posAttr.array.set(clothData.restPositions);
+    fallbackPrevPos.set(clothData.restPositions);
+    posAttr.needsUpdate = true;
+    clothMesh.geometry.computeVertexNormals();
+  }
+}
+
+defineExpose({ triggerWindPulse, resetCloth });
+
+async function initSimulation() {
+  let useWebGPU = false;
+  try {
+    const caps = await probeCapabilities();
+    useWebGPU = Boolean(caps?.webgpu);
+  } catch {
+    useWebGPU = Boolean(typeof navigator !== "undefined" && navigator.gpu);
+  }
+
+  if (!useWebGPU) {
+    simBackend.value = "cpu-fallback";
+    emit("status-change", {
+      backend: "cpu-fallback",
+      text: "이 브라우저는 WebGPU가 비활성화되어 있어 CPU 스프링 폴백 모드로 실행 중입니다.",
+    });
+    return;
+  }
+
+  try {
+    const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+    nedoWorld = await createWorld({
+      fixedDt: 1 / 300,
+      maxSubsteps: 4,
+      solverIterations: props.solverIterations,
+      precision: "auto",
+      contact: { refreshMode: "dat-exact" },
+      preloadPipelines: ["cloth", "selfContact", "skinning"],
+    });
+
+    nedoCloth = nedoWorld.addCloth({
+      positions: clothData.positions,
+      triangles: clothData.triangles,
+      pinnedVertices: clothData.pinnedVertices,
+      material: preset.physics,
+    });
+
+    // Floor plane safely below hanging garment
+    nedoWorld.addCollider({ type: "plane", normal: [0, 1, 0], offset: -0.25 });
+
+    nedoBinding = createThreeBinding({
+      renderer,
+      world: nedoWorld,
+      body: nedoCloth,
+      mesh: clothMesh,
+    });
+
+    externalForceBuf = new Float32Array(clothData.vertexCount * 3);
+
+    nedoWorld.on("nanDetected", () => {
+      resetCloth();
+    });
+
+    simBackend.value = "nedo-webgpu";
+    emit("status-change", {
+      backend: "nedo-webgpu",
+      text: "NVIDIA NeDO (114K GNN) WebGPU 실시간 천 시뮬레이터가 활성화되었습니다.",
+    });
+  } catch (err) {
+    console.warn("[RE:FIT] NeDO WebGPU init failed, falling back to CPU:", err);
+    nedoWorld?.dispose?.();
+    nedoWorld = null;
+    nedoCloth = null;
+    nedoBinding = null;
+    simBackend.value = "cpu-fallback";
+    emit("status-change", {
+      backend: "cpu-fallback",
+      text: "WebGPU 초기화에 실패해 CPU 스프링 폴백 모드로 전환되었습니다.",
+    });
+  }
+}
+
+onMounted(async () => {
   const el = containerRef.value;
   scene = new THREE.Scene();
   scene.background = new THREE.Color("#0f172a");
 
-  camera = new THREE.PerspectiveCamera(42, el.clientWidth / el.clientHeight, 0.1, 100);
-  camera.position.set(0, 0.4, 4.4);
+  camera = new THREE.PerspectiveCamera(40, el.clientWidth / el.clientHeight, 0.05, 50);
+  camera.position.set(0, 0.85, 2.35);
+  camera.lookAt(0, 0.68, 0);
 
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setSize(el.clientWidth, el.clientHeight);
-  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   el.appendChild(renderer.domElement);
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-  const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
-  dirLight.position.set(3, 5, 4);
-  scene.add(dirLight);
+  // Lights
+  ambientLight = new THREE.AmbientLight(0xe2e8f0, 0.75);
+  scene.add(ambientLight);
 
-  bodyMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(props.color),
-    roughness: props.roughness,
-    metalness: 0.05,
+  lightRig = new THREE.Group();
+  keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+  keyLight.position.set(2.2, 3.2, 2.6);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  lightRig.add(keyLight);
+
+  rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
+  rimLight.position.set(-2.4, 2.0, -2.2);
+  lightRig.add(rimLight);
+  scene.add(lightRig);
+
+  // Studio floor disc
+  const floorGeo = new THREE.CircleGeometry(2.6, 64);
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: "#111827",
+    roughness: 0.92,
+    metalness: 0.08,
   });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.25;
+  floor.receiveShadow = true;
+  scene.add(floor);
 
-  garmentGroup = new THREE.Group();
+  // Garment pivot (rotates independently of lighting!)
+  garmentPivot = new THREE.Group();
+  scene.add(garmentPivot);
 
-  // Base hoodie torso + sleeves + hood placeholder (swap with GLTFLoader .glb asset)
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.78, 1.7, 32), bodyMaterial);
-  garmentGroup.add(torso);
-
-  const leftSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 1.35, 24), bodyMaterial);
-  leftSleeve.position.set(-0.96, 0.12, 0);
-  leftSleeve.rotation.z = 0.35;
-  garmentGroup.add(leftSleeve);
-
-  const rightSleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 1.35, 24), bodyMaterial);
-  rightSleeve.position.set(0.96, 0.12, 0);
-  rightSleeve.rotation.z = -0.35;
-  garmentGroup.add(rightSleeve);
-
-  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.55, 24, 24), bodyMaterial);
-  hood.position.set(0, 1.05, -0.15);
-  hood.name = "hood";
-  garmentGroup.add(hood);
-
-  const printMat = new THREE.MeshBasicMaterial({
-    map: makePrintTexture(props.printingText),
-    transparent: true,
-  });
-  printMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), printMat);
-  printMesh.position.set(0, 0.25, 0.78);
-  garmentGroup.add(printMesh);
-
-  scene.add(garmentGroup);
-
-  const animate = () => {
-    animId = requestAnimationFrame(animate);
-    garmentGroup.rotation.y += 0.005;
-    renderer.render(scene, camera);
+  clothData = buildHangingGarmentCloth();
+  stats.value = {
+    fps: 60,
+    vertices: clothData.vertexCount,
+    triangles: clothData.triangleCount,
   };
-  animate();
+  emit("stats-update", stats.value);
+
+  // Subtle studio hanger bar at pinned top edge
+  const hangerGeo = new THREE.CylinderGeometry(0.014, 0.014, 1.18, 16);
+  const hangerMat = new THREE.MeshStandardMaterial({
+    color: "#94a3b8",
+    metalness: 0.85,
+    roughness: 0.28,
+  });
+  const hanger = new THREE.Mesh(hangerGeo, hangerMat);
+  hanger.rotation.z = Math.PI / 2;
+  hanger.position.set(0, 1.37, 0);
+  garmentPivot.add(hanger);
+
+  // Cloth geometry & material
+  const clothGeom = createGeometryFromCloth(
+    clothData.positions,
+    clothData.triangles,
+    clothData.uvs
+  );
+
+  printTexture = buildGarmentTexture(props.color, props.printingText, props.fabricId);
+  const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  clothMaterial = new THREE.MeshPhysicalMaterial({
+    map: printTexture,
+    roughness: props.roughness,
+    metalness: preset.metalness,
+    sheen: preset.sheen,
+    sheenRoughness: preset.sheenRoughness,
+    side: THREE.DoubleSide,
+  });
+
+  clothMesh = new THREE.Mesh(clothGeom, clothMaterial);
+  clothMesh.castShadow = true;
+  clothMesh.receiveShadow = true;
+  garmentPivot.add(clothMesh);
+
+  // Fallback solver buffers ready immediately for zero blank frames
+  fallbackPrevPos = new Float32Array(clothData.positions);
+  fallbackPinnedSet = new Set(clothData.pinnedVertices);
+  fallbackConstraints = buildFallbackConstraints(clothData.positions, clothData.triangles);
+
+  applyLightingPreset();
+  applyGarmentScale();
+
+  renderer.domElement.addEventListener("pointerdown", onPointerDown);
+  window.addEventListener("pointermove", onPointerMove);
+  window.addEventListener("pointerup", onPointerUp);
+
+  resizeObserver = new ResizeObserver(() => {
+    if (!el || !renderer || !camera) return;
+    const w = el.clientWidth || 640;
+    const h = el.clientHeight || 480;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+  resizeObserver.observe(el);
+
+  // Initialize NeDO WebGPU asynchronously without blocking initial frame
+  initSimulation();
+
+  const animate = (now) => {
+    animId = requestAnimationFrame(animate);
+    const dt = Math.min(0.033, Math.max(0.001, (now - lastFrameTime) / 1000));
+    lastFrameTime = now;
+    const elapsedSec = now * 0.001;
+
+    if (windPulseEnergy > 0.001) {
+      windPulseEnergy *= Math.pow(0.28, dt);
+    } else {
+      windPulseEnergy = 0;
+    }
+
+    garmentPivot.rotation.y = THREE.MathUtils.degToRad(props.garmentAngle);
+
+    if (simBackend.value === "nedo-webgpu" && nedoWorld && nedoBinding) {
+      applyNedoWind(elapsedSec);
+      nedoWorld.advance(dt);
+      nedoBinding.update();
+    } else {
+      stepFallbackCloth(1 / 60, elapsedSec);
+    }
+
+    renderer.render(scene, camera);
+
+    // Report smoothed FPS ~2x/sec
+    fpsAccum += dt;
+    fpsFrames += 1;
+    if (now - fpsLastReport > 500) {
+      const fps = Math.round(fpsFrames / Math.max(0.001, fpsAccum));
+      stats.value = { ...stats.value, fps };
+      emit("stats-update", stats.value);
+      fpsAccum = 0;
+      fpsFrames = 0;
+      fpsLastReport = now;
+    }
+  };
+  animId = requestAnimationFrame(animate);
 });
 
 watch(
-  () => [props.color, props.roughness, props.size, props.printingText, props.oversizedHood],
+  () => props.fabricId,
   () => {
-    if (!bodyMaterial || !garmentGroup) return;
-    bodyMaterial.color.set(props.color);
-    bodyMaterial.roughness = props.roughness;
-    const [sx, sy, sz] = SIZE_SCALE[props.size] || [1, 1, 1];
-    garmentGroup.scale.set(sx, sy, sz);
-    const hood = garmentGroup.getObjectByName("hood");
-    if (hood) hood.scale.setScalar(props.oversizedHood ? 1.18 : 0.92);
-    if (printMesh) {
-      printMesh.material.map?.dispose();
-      printMesh.material.map = makePrintTexture(props.printingText);
-      printMesh.material.needsUpdate = true;
+    applyFabricVisuals();
+    const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+    if (simBackend.value === "nedo-webgpu" && nedoCloth) {
+      nedoCloth.setMaterial(preset.physics);
     }
+  }
+);
+
+watch(
+  () => [props.color, props.roughness, props.printingText],
+  () => {
+    applyFabricVisuals();
+  }
+);
+
+watch(
+  () => props.size,
+  () => {
+    applyGarmentScale();
+  }
+);
+
+watch(
+  () => [props.lightingPreset, props.lightAngle],
+  () => {
+    applyLightingPreset();
   }
 );
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(animId);
-  renderer?.dispose();
+  resizeObserver?.disconnect();
+  renderer?.domElement?.removeEventListener("pointerdown", onPointerDown);
+  window.removeEventListener("pointermove", onPointerMove);
+  window.removeEventListener("pointerup", onPointerUp);
+  activeGrabHandle?.release?.();
+  nedoBinding?.dispose?.();
+  nedoWorld?.dispose?.();
+  printTexture?.dispose?.();
+  clothMaterial?.dispose?.();
+  clothMesh?.geometry?.dispose?.();
+  renderer?.dispose?.();
 });
 </script>
 
 <style scoped>
 .canvas-wrapper {
+  position: relative;
   width: 100%;
   height: 100%;
-  min-height: 480px;
-  border-radius: 16px;
+  min-height: 580px;
+  border-radius: 18px;
   overflow: hidden;
+  border: 1px solid #1e293b;
+  background: #0f172a;
+  user-select: none;
+  touch-action: none;
+}
+.canvas-wrapper.mode-pull {
+  cursor: grab;
+}
+.canvas-wrapper.mode-pull.dragging {
+  cursor: grabbing;
+}
+.canvas-wrapper.mode-orbit {
+  cursor: ew-resize;
+}
+
+.hud-top,
+.hud-bottom {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.hud-top {
+  top: 14px;
+}
+.hud-bottom {
+  bottom: 14px;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.engine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.78);
+}
+.engine-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.engine-badge.is-nedo .dot {
+  background: #22c55e;
+  box-shadow: 0 0 10px #22c55e;
+}
+.engine-badge.is-fallback .dot {
+  background: #f59e0b;
+  box-shadow: 0 0 10px #f59e0b;
+}
+
+.hint-pill {
+  font-size: 0.75rem;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.68);
+  backdrop-filter: blur(8px);
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
 }
 </style>
