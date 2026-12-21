@@ -359,8 +359,13 @@ function stepFallbackCloth(dt, elapsedSec) {
 }
 
 let windWasZero = false;
-function applyNedoWind(elapsedSec) {
+let crumplePulseTimer = 0;
+function applyNedoWind(elapsedSec, dt = 0.016) {
   if (!nedoCloth || !externalForceBuf) return;
+  if (crumplePulseTimer > 0) {
+    crumplePulseTimer = Math.max(0, crumplePulseTimer - dt);
+    return;
+  }
   const wind = props.windStrength + windPulseEnergy;
   if (wind <= 0.001) {
     if (!windWasZero) {
@@ -475,16 +480,16 @@ function applyBrushAtEvent(event) {
         const { index } = findClosestVertexIndex(hit.point);
         if (index >= 0) {
           activeGrabHandle = nedoCloth.grab(
-            { vertexIndex: index, radius: 0.2 },
-            [localPt.x, localPt.y, localPt.z + 0.08],
-            { stiffness: 580, maxForce: 16, damping: 1.5 }
+            index,
+            [localPt.x, localPt.y, localPt.z + 0.16],
+            { radius: 0.22, stiffness: 900, maxForce: 32, damping: 1.4 }
           );
         }
       } else {
         activeGrabHandle.setTarget([
           localPt.x,
           localPt.y,
-          localPt.z + Math.sin(performance.now() * 0.025) * 0.11,
+          localPt.z + Math.sin(performance.now() * 0.025) * 0.18,
         ]);
       }
     }
@@ -552,9 +557,9 @@ function onPointerDown(event) {
   if (simBackend.value === "nedo-webgpu" && nedoCloth) {
     activeGrabHandle?.release?.();
     activeGrabHandle = nedoCloth.grab(
-      { vertexIndex: index, radius: 0.14 },
+      index,
       [localPt.x, localPt.y, localPt.z],
-      { stiffness: 650, maxForce: 18, damping: 1.5 }
+      { radius: 0.18, stiffness: 900, maxForce: 32, damping: 1.5 }
     );
   } else {
     fallbackGrabIndex = index;
@@ -642,11 +647,14 @@ function crumpleAll() {
   } else if (simBackend.value === "nedo-webgpu" && nedoCloth && externalForceBuf) {
     for (let i = 0; i < clothData.vertexCount; i++) {
       const ix = i * 3;
-      externalForceBuf[ix] = -clothData.positions[ix] * 0.06;
-      externalForceBuf[ix + 1] = 0.025;
-      externalForceBuf[ix + 2] = Math.sin(i * 2.3) * 0.08;
+      const x = clothData.restPositions[ix];
+      const y = clothData.restPositions[ix + 1];
+      externalForceBuf[ix] = -x * 0.22;
+      externalForceBuf[ix + 1] = (0.75 - y) * 0.09;
+      externalForceBuf[ix + 2] = Math.sin(x * 10 + y * 8) * 0.28;
     }
     nedoCloth.setExternalForces(externalForceBuf);
+    crumplePulseTimer = 0.45;
     windWasZero = false;
   }
 
@@ -659,6 +667,7 @@ function crumpleAll() {
 
 function resetCloth() {
   windPulseEnergy = 0;
+  crumplePulseTimer = 0;
   creaseController?.reset();
   fallbackPlasticOffset?.fill(0);
   if (activeGrabHandle) {
@@ -900,7 +909,7 @@ onMounted(async () => {
     garmentPivot.rotation.y = THREE.MathUtils.degToRad(props.garmentAngle);
 
     if (simBackend.value === "nedo-webgpu" && nedoWorld && nedoBinding) {
-      applyNedoWind(elapsedSec);
+      applyNedoWind(elapsedSec, dt);
       nedoWorld.advance(dt);
       nedoBinding.update();
     } else {
