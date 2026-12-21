@@ -530,8 +530,8 @@ function applyBrushAtEvent(event) {
         if (index >= 0) {
           activeGrabHandle = nedoCloth.grab(
             index,
-            [localPt.x, localPt.y, localPt.z + 0.16],
-            { radius: 0.22, stiffness: 900, maxForce: 32, damping: 1.4 }
+            [localPt.x, localPt.y, localPt.z + 0.12],
+            { radius: 0.24, stiffness: 360, maxForce: 9, damping: 3.8 }
           );
         }
       } else {
@@ -608,7 +608,7 @@ function onPointerDown(event) {
     activeGrabHandle = nedoCloth.grab(
       index,
       [localPt.x, localPt.y, localPt.z],
-      { radius: 0.18, stiffness: 900, maxForce: 32, damping: 1.5 }
+      { radius: 0.22, stiffness: 400, maxForce: 10, damping: 4.0 }
     );
   } else {
     fallbackGrabIndex = index;
