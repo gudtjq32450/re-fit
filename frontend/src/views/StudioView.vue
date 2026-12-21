@@ -12,16 +12,31 @@
             :class="{ active: store.interactionMode === 'pull' }"
             @click="store.interactionMode = 'pull'"
           >
-            천 당기기 (Pull)
+            당기기
+          </button>
+          <button
+            class="chip-btn"
+            :class="{ active: store.interactionMode === 'crumple' }"
+            @click="store.interactionMode = 'crumple'"
+          >
+            구기기
+          </button>
+          <button
+            class="chip-btn"
+            :class="{ active: store.interactionMode === 'smooth' }"
+            @click="store.interactionMode = 'smooth'"
+          >
+            펴기
           </button>
           <button
             class="chip-btn"
             :class="{ active: store.interactionMode === 'orbit' }"
             @click="store.interactionMode = 'orbit'"
           >
-            360° 회전 (Orbit)
+            360° 회전
           </button>
         </div>
+        <button class="chip-btn accent" @click="canvasRef?.crumpleAll()">꽉 구겼다 놓기</button>
         <button class="chip-btn" @click="canvasRef?.triggerWindPulse()">바람 펄스</button>
         <button class="chip-btn" @click="canvasRef?.resetCloth()">초기화</button>
       </div>
@@ -64,6 +79,18 @@
             </button>
           </div>
           <p class="field-note">{{ store.activeFabric.note }}</p>
+          <div class="crease-meter">
+            <div class="crease-label">
+              <span>구김 유지율 {{ Math.round(store.activeFabric.creaseRetention * 100) }}%</span>
+              <span>현재 주름도 {{ store.simStats.creaseLevel }}%</span>
+            </div>
+            <div class="crease-track">
+              <div
+                class="crease-fill"
+                :style="{ width: `${store.simStats.creaseLevel}%` }"
+              ></div>
+            </div>
+          </div>
         </section>
 
         <section class="panel-section">
@@ -217,6 +244,40 @@ const canvasRef = ref(null);
   background: #38bdf8;
   border-color: #38bdf8;
   color: #0f172a;
+}
+.chip-btn.accent {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+.chip-btn.accent:hover {
+  background: #f59e0b;
+  color: #0f172a;
+}
+
+.crease-meter {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.crease-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: #94a3b8;
+}
+.crease-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #0f172a;
+  overflow: hidden;
+  border: 1px solid #334155;
+}
+.crease-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #f59e0b);
+  transition: width 0.2s ease;
 }
 
 .studio-layout {

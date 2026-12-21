@@ -13,14 +13,12 @@
         <span class="dot"></span>
         {{ badgeLabel }}
       </span>
-      <span class="hint-pill">
-        {{ interactionMode === "pull" ? "천 위를 드래그해 당겨보세요" : "드래그해 360° 회전하세요" }}
-      </span>
+      <span class="hint-pill">{{ interactionHint }}</span>
     </div>
 
     <div class="hud-bottom">
       <span>{{ stats.vertices.toLocaleString() }} verts · {{ stats.triangles.toLocaleString() }} tris</span>
-      <span>{{ stats.fps }} FPS</span>
+      <span>주름도 {{ stats.creaseLevel }}% · {{ stats.fps }} FPS</span>
     </div>
   </div>
 </template>
@@ -36,6 +34,7 @@ import {
   SIZE_SCALE,
 } from "../../studio/fabricPresets";
 import { buildHangingGarmentCloth } from "../../studio/garmentMesh";
+import { CreaseMapController, getFabricPBRMaps } from "../../studio/fabricTextures";
 
 const props = defineProps({
   fabricId: { type: String, default: "heavyCotton" },
@@ -56,7 +55,7 @@ const emit = defineEmits(["status-change", "stats-update", "update:garmentAngle"
 const containerRef = ref(null);
 const simBackend = ref("initializing");
 const isPointerDown = ref(false);
-const stats = ref({ fps: 0, vertices: 0, triangles: 0 });
+const stats = ref({ fps: 0, vertices: 0, triangles: 0, creaseLevel: 0 });
 
 const backendClass = computed(() => {
   if (simBackend.value === "nedo-webgpu") return "is-nedo";
@@ -68,6 +67,13 @@ const badgeLabel = computed(() => {
   if (simBackend.value === "nedo-webgpu") return "NeDO WebGPU · 114K GNN";
   if (simBackend.value === "cpu-fallback") return "CPU Fallback · WebGPU 미지원";
   return "엔진 초기화 중...";
+});
+
+const interactionHint = computed(() => {
+  if (props.interactionMode === "crumple") return "천 위를 문질러 국소적으로 구겨보세요";
+  if (props.interactionMode === "smooth") return "구겨진 부위를 다리미처럼 문질러 펴세요";
+  if (props.interactionMode === "orbit") return "좌우로 드래그해 360° 회전하세요";
+  return "천 위를 드래그해 당겨보세요";
 });
 
 // Three.js objects
@@ -82,6 +88,7 @@ let ambientLight;
 let keyLight;
 let rimLight;
 let printTexture;
+let creaseController = null;
 let resizeObserver;
 let animId = 0;
 
@@ -196,10 +203,16 @@ function applyLightingPreset() {
 function applyFabricScalars() {
   if (!clothMaterial) return;
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  const { normalMap, roughnessMap } = getFabricPBRMaps(preset.weaveType);
   clothMaterial.roughness = props.roughness;
   clothMaterial.metalness = preset.metalness;
   clothMaterial.sheen = preset.sheen;
   clothMaterial.sheenRoughness = preset.sheenRoughness;
+  clothMaterial.normalMap = normalMap;
+  clothMaterial.normalScale.set(0.65, 0.65);
+  clothMaterial.roughnessMap = roughnessMap;
+  clothMaterial.bumpScale = preset.bumpScale ?? 0.055;
+  clothMaterial.needsUpdate = true;
 }
 
 function applyFabricTexture() {
@@ -383,11 +396,93 @@ function updatePointerNdc(event) {
   pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 }
 
+function applyBrushAtEvent(event) {
+  if (!clothMesh || !creaseController || !camera) return;
+  updatePointerNdc(event);
+  raycaster.setFromCamera(pointerNdc, camera);
+  const hits = raycaster.intersectObject(clothMesh, false);
+  if (!hits.length) return;
+
+  const hit = hits[0];
+  const uv = hit.uv;
+  if (!uv) return;
+
+  const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  const retention = preset.creaseRetention ?? 0.6;
+
+  if (props.interactionMode === "crumple") {
+    creaseController.stampCrumple(uv.x, uv.y, retention, 32);
+    // Add subtle localized physical pinch on fallback mesh so cloth visibly recoils
+    if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos) {
+      const localPt = clothMesh.worldToLocal(hit.point.clone());
+      const posAttr = clothMesh.geometry.attributes.position;
+      const arr = posAttr.array;
+      const radiusSq = 0.24 * 0.24;
+      for (let i = 0; i < clothData.vertexCount; i++) {
+        if (fallbackPinnedSet[i]) continue;
+        const ix = i * 3;
+        const dx = arr[ix] - localPt.x;
+        const dy = arr[ix + 1] - localPt.y;
+        const dz = arr[ix + 2] - localPt.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < radiusSq) {
+          const w = 1 - Math.sqrt(dSq) / 0.24;
+          arr[ix] -= dx * 0.16 * w;
+          arr[ix + 1] -= dy * 0.16 * w;
+          arr[ix + 2] += (Math.sin(i * 1.7) * 0.032 + 0.012) * w * (0.6 + retention);
+        }
+      }
+      posAttr.needsUpdate = true;
+    } else if (simBackend.value === "nedo-webgpu" && nedoCloth) {
+      const { index, localPt } = findClosestVertexIndex(hit.point);
+      if (index >= 0) {
+        activeGrabHandle?.release?.();
+        activeGrabHandle = nedoCloth.grab(
+          { vertexIndex: index, radius: 0.18 },
+          [localPt.x, localPt.y, localPt.z + (Math.random() - 0.5) * 0.14],
+          { stiffness: 520, maxForce: 14, damping: 1.6 }
+        );
+      }
+    }
+  } else if (props.interactionMode === "smooth") {
+    creaseController.stampSmooth(uv.x, uv.y, 40);
+    if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos) {
+      const localPt = clothMesh.worldToLocal(hit.point.clone());
+      const posAttr = clothMesh.geometry.attributes.position;
+      const arr = posAttr.array;
+      const rest = clothData.restPositions;
+      const radiusSq = 0.28 * 0.28;
+      for (let i = 0; i < clothData.vertexCount; i++) {
+        if (fallbackPinnedSet[i]) continue;
+        const ix = i * 3;
+        const dx = arr[ix] - localPt.x;
+        const dy = arr[ix + 1] - localPt.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < radiusSq) {
+          const w = (1 - Math.sqrt(dSq) / 0.28) * 0.25;
+          arr[ix] = THREE.MathUtils.lerp(arr[ix], rest[ix], w);
+          arr[ix + 1] = THREE.MathUtils.lerp(arr[ix + 1], rest[ix + 1], w);
+          arr[ix + 2] = THREE.MathUtils.lerp(arr[ix + 2], rest[ix + 2], w);
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+  }
+
+  stats.value = { ...stats.value, creaseLevel: creaseController.getLevel() };
+  emit("stats-update", stats.value);
+}
+
 function onPointerDown(event) {
   if (!renderer || !camera || !clothMesh) return;
   isPointerDown.value = true;
   lastPointerX = event.clientX;
   renderer.domElement.setPointerCapture?.(event.pointerId);
+
+  if (props.interactionMode === "crumple" || props.interactionMode === "smooth") {
+    applyBrushAtEvent(event);
+    return;
+  }
 
   if (props.interactionMode !== "pull") return;
 
@@ -428,6 +523,11 @@ function onPointerMove(event) {
     return;
   }
 
+  if (props.interactionMode === "crumple" || props.interactionMode === "smooth") {
+    applyBrushAtEvent(event);
+    return;
+  }
+
   if (!activeGrabHandle && fallbackGrabIndex < 0) return;
 
   updatePointerNdc(event);
@@ -456,8 +556,44 @@ function triggerWindPulse() {
   windPulseEnergy = 0.85;
 }
 
+function crumpleAll() {
+  const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  const retention = preset.creaseRetention ?? 0.6;
+  creaseController?.crumpleAll(retention);
+  windPulseEnergy = 0.45;
+
+  if (simBackend.value !== "nedo-webgpu" && clothMesh && fallbackPrevPos) {
+    const posAttr = clothMesh.geometry.attributes.position;
+    const arr = posAttr.array;
+    for (let i = 0; i < clothData.vertexCount; i++) {
+      if (fallbackPinnedSet[i]) continue;
+      const ix = i * 3;
+      const wave = Math.sin(i * 1.9 + arr[ix] * 6) * 0.045 * (0.55 + retention);
+      arr[ix] *= 0.86;
+      arr[ix + 2] += wave;
+    }
+    posAttr.needsUpdate = true;
+  } else if (simBackend.value === "nedo-webgpu" && nedoCloth && externalForceBuf) {
+    for (let i = 0; i < clothData.vertexCount; i++) {
+      const ix = i * 3;
+      externalForceBuf[ix] = -clothData.positions[ix] * 0.04;
+      externalForceBuf[ix + 1] = 0.015;
+      externalForceBuf[ix + 2] = Math.sin(i * 2.3) * 0.05;
+    }
+    nedoCloth.setExternalForces(externalForceBuf);
+    windWasZero = false;
+  }
+
+  stats.value = {
+    ...stats.value,
+    creaseLevel: creaseController?.getLevel() ?? 0,
+  };
+  emit("stats-update", stats.value);
+}
+
 function resetCloth() {
   windPulseEnergy = 0;
+  creaseController?.reset();
   if (activeGrabHandle) {
     activeGrabHandle.release();
     activeGrabHandle = null;
@@ -467,19 +603,19 @@ function resetCloth() {
   if (simBackend.value === "nedo-webgpu" && nedoCloth) {
     nedoCloth.reset(new Float32Array(clothData.restPositions));
     nedoBinding?.update?.();
-    return;
-  }
-
-  if (clothMesh && fallbackPrevPos) {
+  } else if (clothMesh && fallbackPrevPos) {
     const posAttr = clothMesh.geometry.attributes.position;
     posAttr.array.set(clothData.restPositions);
     fallbackPrevPos.set(clothData.restPositions);
     posAttr.needsUpdate = true;
     clothMesh.geometry.computeVertexNormals();
   }
+
+  stats.value = { ...stats.value, creaseLevel: 0 };
+  emit("stats-update", stats.value);
 }
 
-defineExpose({ triggerWindPulse, resetCloth });
+defineExpose({ triggerWindPulse, crumpleAll, resetCloth });
 
 async function initSimulation() {
   let useWebGPU = false;
@@ -608,6 +744,7 @@ onMounted(async () => {
     fps: 60,
     vertices: clothData.vertexCount,
     triangles: clothData.triangleCount,
+    creaseLevel: 0,
   };
   emit("stats-update", stats.value);
 
@@ -631,9 +768,16 @@ onMounted(async () => {
   );
 
   printTexture = buildGarmentTexture(props.color, props.printingText, props.fabricId);
+  creaseController = new CreaseMapController(256);
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
+  const { normalMap, roughnessMap } = getFabricPBRMaps(preset.weaveType);
   clothMaterial = new THREE.MeshPhysicalMaterial({
     map: printTexture,
+    normalMap,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughnessMap,
+    bumpMap: creaseController.texture,
+    bumpScale: preset.bumpScale ?? 0.055,
     roughness: props.roughness,
     metalness: preset.metalness,
     sheen: preset.sheen,
@@ -762,6 +906,7 @@ onBeforeUnmount(() => {
   nedoBinding?.dispose?.();
   nedoWorld?.dispose?.();
   printTexture?.dispose?.();
+  creaseController?.dispose?.();
   clothMaterial?.dispose?.();
   clothMesh?.geometry?.dispose?.();
   renderer?.dispose?.();

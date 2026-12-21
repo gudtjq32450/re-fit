@@ -26,6 +26,7 @@ export const useStudioStore = defineStore("studio", {
       fps: 0,
       vertices: 0,
       triangles: 0,
+      creaseLevel: 0,
     },
     estimatedCost: 70000,
     recommendedDeposit: 85000,
