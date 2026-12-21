@@ -28,6 +28,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as THREE from "three";
+import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import { createWorld, probeCapabilities } from "nedo-web-sim";
 import { createThreeBinding, createGeometryFromCloth } from "nedo-web-sim/three";
 import {
@@ -36,7 +37,12 @@ import {
   SIZE_SCALE,
 } from "../../studio/fabricPresets";
 import { buildHangingGarmentCloth } from "../../studio/garmentMesh";
-import { CreaseMapController, getFabricPBRMaps } from "../../studio/fabricTextures";
+import {
+  CreaseMapController,
+  getCachedPolyHavenFabric,
+  getFabricPBRMaps,
+  loadPolyHavenFabricAssets,
+} from "../../studio/fabricTextures";
 
 const props = defineProps({
   fabricId: { type: String, default: "heavyCotton" },
@@ -128,26 +134,49 @@ function buildGarmentTexture(colorHex, text, fabricId) {
   canvas.height = 512;
   const ctx = canvas.getContext("2d");
 
-  // Base dye color
-  ctx.fillStyle = colorHex || "#1f2937";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const realFabric = getCachedPolyHavenFabric(fabricId);
+  if (realFabric?.diffuseImg) {
+    // Tile real Poly Haven CC0 fabric photo (2x2 for crisp weave scale)
+    const img = realFabric.diffuseImg;
+    for (let ty = 0; ty < 2; ty++) {
+      for (let tx = 0; tx < 2; tx++) {
+        ctx.drawImage(img, tx * 256, ty * 256, 256, 256);
+      }
+    }
+    // Tint fabric with selected dye color while keeping woven fiber highlights
+    ctx.save();
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = colorHex || "#1f2937";
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.restore();
 
-  // Subtle procedural weave grain so folds read clearly under lighting
-  const grainAlpha = fabricId === "silk" ? 0.03 : fabricId === "linen" ? 0.1 : 0.06;
-  ctx.strokeStyle = `rgba(255, 255, 255, ${grainAlpha})`;
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 512; i += 8) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = `rgba(0, 0, 0, ${grainAlpha})`;
-  for (let j = 0; j < 512; j += 8) {
-    ctx.beginPath();
-    ctx.moveTo(0, j);
-    ctx.lineTo(512, j);
-    ctx.stroke();
+    // Subtle lift so dark colors don't crush real weave detail
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.restore();
+  } else {
+    // Fallback procedural weave for linen/canvas or while CC0 photo loads
+    ctx.fillStyle = colorHex || "#1f2937";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const grainAlpha = fabricId === "silk" ? 0.03 : fabricId === "linen" ? 0.1 : 0.06;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${grainAlpha})`;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 512; i += 8) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 512);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = `rgba(0, 0, 0, ${grainAlpha})`;
+    for (let j = 0; j < 512; j += 8) {
+      ctx.beginPath();
+      ctx.moveTo(0, j);
+      ctx.lineTo(512, j);
+      ctx.stroke();
+    }
   }
 
   // Subtle center collar shadow / seam accent
@@ -160,7 +189,7 @@ function buildGarmentTexture(colorHex, text, fabricId) {
 
   // Hem stitch line near bottom
   ctx.setLineDash([6, 4]);
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.strokeStyle = "rgba(255,255,255,0.24)";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(12, 473);
@@ -177,7 +206,7 @@ function buildGarmentTexture(colorHex, text, fabricId) {
     ctx.textBaseline = "middle";
     ctx.fillText(text.trim(), 256, 205);
 
-    ctx.fillStyle = "rgba(56, 189, 248, 0.85)";
+    ctx.fillStyle = "rgba(56, 189, 248, 0.88)";
     ctx.font = "600 14px Inter, Pretendard, sans-serif";
     ctx.fillText("DON'T FIT IN. RE:FIT.", 256, 248);
     ctx.restore();
@@ -200,13 +229,18 @@ function applyLightingPreset() {
   keyLight.intensity = preset.keyIntensity;
   rimLight.color.set(preset.rimColor);
   rimLight.intensity = preset.rimIntensity;
-  lightRig.rotation.y = THREE.MathUtils.degToRad(props.lightAngle);
+  const rad = THREE.MathUtils.degToRad(props.lightAngle);
+  lightRig.rotation.y = rad;
+  if (scene.environmentRotation) {
+    scene.environmentRotation.y = rad;
+  }
 }
 
 function applyFabricScalars() {
   if (!clothMaterial) return;
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
-  const { roughnessMap } = getFabricPBRMaps(preset.weaveType);
+  const realFabric = getCachedPolyHavenFabric(props.fabricId);
+  const { roughnessMap } = realFabric || getFabricPBRMaps(preset.weaveType);
   clothMaterial.roughness = props.roughness;
   clothMaterial.metalness = preset.metalness;
   clothMaterial.sheen = preset.sheen;
@@ -226,9 +260,22 @@ function applyFabricTexture() {
   clothMaterial.needsUpdate = true;
 }
 
+async function ensurePolyHavenFabricLoaded(fabricId) {
+  try {
+    const loaded = await loadPolyHavenFabricAssets(fabricId);
+    if (loaded && props.fabricId === fabricId) {
+      applyFabricScalars();
+      applyFabricTexture();
+    }
+  } catch (err) {
+    console.warn(`[RE:FIT] Failed to load Poly Haven texture for ${fabricId}:`, err);
+  }
+}
+
 function applyFabricVisuals() {
   applyFabricScalars();
   applyFabricTexture();
+  ensurePolyHavenFabricLoaded(props.fabricId);
 }
 
 function applyGarmentScale() {
@@ -893,6 +940,25 @@ onMounted(async () => {
 
   // Initialize NeDO WebGPU asynchronously without blocking initial frame
   initSimulation();
+
+  // Load real Poly Haven CC0 studio fabric texture & HDRI asynchronously
+  ensurePolyHavenFabricLoaded(props.fabricId);
+  const rgbeLoader = new RGBELoader();
+  rgbeLoader.load(
+    "/assets/hdri/brown_photostudio_02_1k.hdr",
+    (hdrTex) => {
+      hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+      scene.environment = hdrTex;
+      scene.environmentIntensity = 0.72;
+      if (scene.environmentRotation) {
+        scene.environmentRotation.y = THREE.MathUtils.degToRad(props.lightAngle);
+      }
+    },
+    undefined,
+    (err) => {
+      console.warn("[RE:FIT] Poly Haven HDRI fallback to direct lights:", err);
+    }
+  );
 
   const animate = (now) => {
     animId = requestAnimationFrame(animate);

@@ -1,6 +1,56 @@
 import * as THREE from "three";
 
 const pbrCache = new Map();
+const polyHavenCache = new Map();
+
+export const POLYHAVEN_FABRICS = new Set(["cotton", "denim", "silk", "heavyCotton"]);
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+/**
+ * Loads real Poly Haven CC0 fabric diffuse image (for CanvasTexture dye/print compositing)
+ * and roughnessMap texture. Cached per fabricId; returns null for procedural-only fabrics.
+ */
+export async function loadPolyHavenFabricAssets(fabricId) {
+  if (!POLYHAVEN_FABRICS.has(fabricId)) return null;
+  if (polyHavenCache.has(fabricId)) return polyHavenCache.get(fabricId);
+
+  const baseUrl = `/assets/textures/${fabricId}`;
+  const [diffuseImg, roughnessTex] = await Promise.all([
+    loadImage(`${baseUrl}/map.jpg`),
+    new Promise((resolve, reject) => {
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        `${baseUrl}/roughnessMap.jpg`,
+        (tex) => {
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.repeat.set(3, 3.5);
+          tex.needsUpdate = true;
+          resolve(tex);
+        },
+        undefined,
+        reject
+      );
+    }),
+  ]);
+
+  const bundle = { diffuseImg, roughnessMap: roughnessTex };
+  polyHavenCache.set(fabricId, bundle);
+  return bundle;
+}
+
+export function getCachedPolyHavenFabric(fabricId) {
+  return polyHavenCache.get(fabricId) || null;
+}
 
 function hash2d(x, y) {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
