@@ -35,11 +35,6 @@ INSTALLED_APPS = [
     "apps.studio",
     "apps.recommendations",
     "apps.community",
-    # Legacy scaffold apps kept for reference
-    "apps.ai_engine",
-    "apps.designs",
-    "apps.payments",
-    "apps.funding",
 ]
 
 MIDDLEWARE = [
