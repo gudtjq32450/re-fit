@@ -105,6 +105,7 @@ let windPulseEnergy = 0;
 
 // Fallback CPU Verlet state
 let fallbackPrevPos = null;
+let fallbackPlasticOffset = null;
 let fallbackPinnedSet = null;
 let fallbackConstraints = [];
 let fallbackGrabIndex = -1;
@@ -205,15 +206,15 @@ function applyLightingPreset() {
 function applyFabricScalars() {
   if (!clothMaterial) return;
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
-  const { normalMap, roughnessMap } = getFabricPBRMaps(preset.weaveType);
+  const { roughnessMap } = getFabricPBRMaps(preset.weaveType);
   clothMaterial.roughness = props.roughness;
   clothMaterial.metalness = preset.metalness;
   clothMaterial.sheen = preset.sheen;
   clothMaterial.sheenRoughness = preset.sheenRoughness;
-  clothMaterial.normalMap = normalMap;
-  clothMaterial.normalScale.set(0.65, 0.65);
+  // IMPORTANT: Three.js skips USE_BUMPMAP when normalMap is set (#elif in normal_fragment_maps)
+  clothMaterial.normalMap = null;
   clothMaterial.roughnessMap = roughnessMap;
-  clothMaterial.bumpScale = preset.bumpScale ?? 0.055;
+  clothMaterial.bumpScale = preset.bumpScale ?? 0.28;
   clothMaterial.needsUpdate = true;
 }
 
@@ -272,6 +273,7 @@ function stepFallbackCloth(dt, elapsedSec) {
   const invMassStep = dt * dt;
 
   const vCount = pos.length / 3;
+  const relaxDecay = 1 - (1 - (preset.creaseRetention ?? 0.6)) * dt * 0.25;
   for (let i = 0; i < vCount; i++) {
     if (fallbackPinnedSet[i]) continue;
     const ix = i * 3;
@@ -293,9 +295,20 @@ function stepFallbackCloth(dt, elapsedSec) {
       wind *
       (2.4 / Math.max(0.18, preset.physics.density * 3.2));
 
-    pos[ix] = x + vx + gust * 0.35 * invMassStep;
-    pos[ix + 1] = y + vy + gravity * invMassStep;
-    pos[ix + 2] = z + vz + gust * 2.2 * invMassStep;
+    // Gently decay residual 3D crumple offset (linen stays crumpled longest, silk relaxes faster)
+    if (fallbackPlasticOffset) {
+      fallbackPlasticOffset[ix] *= relaxDecay;
+      fallbackPlasticOffset[ix + 1] *= relaxDecay;
+      fallbackPlasticOffset[ix + 2] *= relaxDecay;
+    }
+
+    const ox = fallbackPlasticOffset ? fallbackPlasticOffset[ix] : 0;
+    const oy = fallbackPlasticOffset ? fallbackPlasticOffset[ix + 1] : 0;
+    const oz = fallbackPlasticOffset ? fallbackPlasticOffset[ix + 2] : 0;
+
+    pos[ix] = x + vx + gust * 0.35 * invMassStep + ox * 0.08;
+    pos[ix + 1] = y + vy + gravity * invMassStep + oy * 0.08;
+    pos[ix + 2] = z + vz + gust * 2.2 * invMassStep + oz * 0.14;
   }
 
   // Soft grab target in CPU fallback mode
@@ -415,12 +428,13 @@ function applyBrushAtEvent(event) {
   const retention = preset.creaseRetention ?? 0.6;
 
   if (props.interactionMode === "crumple") {
-    creaseController.stampCrumple(uv.x, uv.y, retention, 36);
-    if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos) {
+    creaseController.stampCrumple(uv.x, uv.y, retention, 38);
+    if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos && fallbackPlasticOffset) {
       const localPt = clothMesh.worldToLocal(hit.point.clone());
       const posAttr = clothMesh.geometry.attributes.position;
       const arr = posAttr.array;
-      const radiusSq = 0.24 * 0.24;
+      const radius = 0.28;
+      const radiusSq = radius * radius;
       for (let i = 0; i < clothData.vertexCount; i++) {
         if (fallbackPinnedSet[i]) continue;
         const ix = i * 3;
@@ -429,40 +443,60 @@ function applyBrushAtEvent(event) {
         const dz = arr[ix + 2] - localPt.z;
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq < radiusSq) {
-          const w = 1 - Math.sqrt(dSq) / 0.24;
-          arr[ix] -= dx * 0.14 * w;
-          arr[ix + 1] -= dy * 0.14 * w;
-          arr[ix + 2] += (Math.sin(i * 1.7) * 0.036 + 0.014) * w * (0.6 + retention);
+          const w = 1 - Math.sqrt(dSq) / radius;
+          const ridge = (i % 2 === 0 ? 1 : -1) * 0.055 * w * (0.55 + retention);
+          const pinchX = -dx * 0.16 * w;
+          const pinchY = -dy * 0.12 * w;
+          arr[ix] += pinchX;
+          arr[ix + 1] += pinchY;
+          arr[ix + 2] += ridge;
+          fallbackPlasticOffset[ix] = THREE.MathUtils.clamp(
+            fallbackPlasticOffset[ix] + pinchX * 0.65,
+            -0.14,
+            0.14
+          );
+          fallbackPlasticOffset[ix + 1] = THREE.MathUtils.clamp(
+            fallbackPlasticOffset[ix + 1] + pinchY * 0.5,
+            -0.1,
+            0.1
+          );
+          fallbackPlasticOffset[ix + 2] = THREE.MathUtils.clamp(
+            fallbackPlasticOffset[ix + 2] + ridge * 0.85,
+            -0.16,
+            0.16
+          );
         }
       }
       posAttr.needsUpdate = true;
+      clothMesh.geometry.computeVertexNormals();
     } else if (simBackend.value === "nedo-webgpu" && nedoCloth) {
       const localPt = clothMesh.worldToLocal(hit.point.clone());
       if (!activeGrabHandle) {
         const { index } = findClosestVertexIndex(hit.point);
         if (index >= 0) {
           activeGrabHandle = nedoCloth.grab(
-            { vertexIndex: index, radius: 0.18 },
-            [localPt.x, localPt.y, localPt.z + 0.05],
-            { stiffness: 520, maxForce: 14, damping: 1.6 }
+            { vertexIndex: index, radius: 0.2 },
+            [localPt.x, localPt.y, localPt.z + 0.08],
+            { stiffness: 580, maxForce: 16, damping: 1.5 }
           );
         }
       } else {
         activeGrabHandle.setTarget([
           localPt.x,
           localPt.y,
-          localPt.z + Math.sin(performance.now() * 0.02) * 0.06,
+          localPt.z + Math.sin(performance.now() * 0.025) * 0.11,
         ]);
       }
     }
   } else if (props.interactionMode === "smooth") {
-    creaseController.stampSmooth(uv.x, uv.y, 44);
-    if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos) {
+    creaseController.stampSmooth(uv.x, uv.y, 46);
+    if (simBackend.value !== "nedo-webgpu" && fallbackPrevPos && fallbackPlasticOffset) {
       const localPt = clothMesh.worldToLocal(hit.point.clone());
       const posAttr = clothMesh.geometry.attributes.position;
       const arr = posAttr.array;
       const rest = clothData.restPositions;
-      const radiusSq = 0.28 * 0.28;
+      const radius = 0.32;
+      const radiusSq = radius * radius;
       for (let i = 0; i < clothData.vertexCount; i++) {
         if (fallbackPinnedSet[i]) continue;
         const ix = i * 3;
@@ -470,13 +504,17 @@ function applyBrushAtEvent(event) {
         const dy = arr[ix + 1] - localPt.y;
         const dSq = dx * dx + dy * dy;
         if (dSq < radiusSq) {
-          const w = (1 - Math.sqrt(dSq) / 0.28) * 0.28;
+          const w = (1 - Math.sqrt(dSq) / radius) * 0.36;
           arr[ix] = THREE.MathUtils.lerp(arr[ix], rest[ix], w);
           arr[ix + 1] = THREE.MathUtils.lerp(arr[ix + 1], rest[ix + 1], w);
           arr[ix + 2] = THREE.MathUtils.lerp(arr[ix + 2], rest[ix + 2], w);
+          fallbackPlasticOffset[ix] *= 1 - w * 1.4;
+          fallbackPlasticOffset[ix + 1] *= 1 - w * 1.4;
+          fallbackPlasticOffset[ix + 2] *= 1 - w * 1.4;
         }
       }
       posAttr.needsUpdate = true;
+      clothMesh.geometry.computeVertexNormals();
     }
   }
 
@@ -576,25 +614,37 @@ function crumpleAll() {
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
   const retention = preset.creaseRetention ?? 0.6;
   creaseController?.crumpleAll(retention);
-  windPulseEnergy = 0.45;
+  windPulseEnergy = 0.5;
 
-  if (simBackend.value !== "nedo-webgpu" && clothMesh && fallbackPrevPos) {
+  if (simBackend.value !== "nedo-webgpu" && clothMesh && fallbackPrevPos && fallbackPlasticOffset) {
     const posAttr = clothMesh.geometry.attributes.position;
     const arr = posAttr.array;
+    const rest = clothData.restPositions;
     for (let i = 0; i < clothData.vertexCount; i++) {
       if (fallbackPinnedSet[i]) continue;
       const ix = i * 3;
-      const wave = Math.sin(i * 1.9 + arr[ix] * 6) * 0.045 * (0.55 + retention);
-      arr[ix] *= 0.86;
-      arr[ix + 2] += wave;
+      const x = rest[ix];
+      const y = rest[ix + 1];
+      const ox = -x * (0.28 + retention * 0.22) + Math.sin(y * 9.0 + x * 4.0) * 0.04;
+      const oy = (0.72 - y) * 0.14 * (0.6 + retention);
+      const oz =
+        Math.sin(x * 11.0 + y * 7.0) * 0.095 * (0.55 + retention) +
+        Math.cos(x * 6.5 - y * 10.0) * 0.065;
+      fallbackPlasticOffset[ix] = THREE.MathUtils.clamp(ox, -0.18, 0.18);
+      fallbackPlasticOffset[ix + 1] = THREE.MathUtils.clamp(oy, -0.12, 0.12);
+      fallbackPlasticOffset[ix + 2] = THREE.MathUtils.clamp(oz, -0.18, 0.18);
+      arr[ix] = rest[ix] + fallbackPlasticOffset[ix];
+      arr[ix + 1] = rest[ix + 1] + fallbackPlasticOffset[ix + 1];
+      arr[ix + 2] = rest[ix + 2] + fallbackPlasticOffset[ix + 2];
     }
     posAttr.needsUpdate = true;
+    clothMesh.geometry.computeVertexNormals();
   } else if (simBackend.value === "nedo-webgpu" && nedoCloth && externalForceBuf) {
     for (let i = 0; i < clothData.vertexCount; i++) {
       const ix = i * 3;
-      externalForceBuf[ix] = -clothData.positions[ix] * 0.04;
-      externalForceBuf[ix + 1] = 0.015;
-      externalForceBuf[ix + 2] = Math.sin(i * 2.3) * 0.05;
+      externalForceBuf[ix] = -clothData.positions[ix] * 0.06;
+      externalForceBuf[ix + 1] = 0.025;
+      externalForceBuf[ix + 2] = Math.sin(i * 2.3) * 0.08;
     }
     nedoCloth.setExternalForces(externalForceBuf);
     windWasZero = false;
@@ -610,6 +660,7 @@ function crumpleAll() {
 function resetCloth() {
   windPulseEnergy = 0;
   creaseController?.reset();
+  fallbackPlasticOffset?.fill(0);
   if (activeGrabHandle) {
     activeGrabHandle.release();
     activeGrabHandle = null;
@@ -786,14 +837,13 @@ onMounted(async () => {
   printTexture = buildGarmentTexture(props.color, props.printingText, props.fabricId);
   creaseController = new CreaseMapController(256);
   const preset = FABRIC_PRESET_MAP[props.fabricId] || FABRIC_PRESET_MAP.cotton;
-  const { normalMap, roughnessMap } = getFabricPBRMaps(preset.weaveType);
+  const { roughnessMap } = getFabricPBRMaps(preset.weaveType);
   clothMaterial = new THREE.MeshPhysicalMaterial({
     map: printTexture,
-    normalMap,
-    normalScale: new THREE.Vector2(0.65, 0.65),
     roughnessMap,
+    // Keep normalMap null so Three.js runs #elif defined(USE_BUMPMAP) for live crumples
     bumpMap: creaseController.texture,
-    bumpScale: preset.bumpScale ?? 0.055,
+    bumpScale: preset.bumpScale ?? 0.28,
     roughness: props.roughness,
     metalness: preset.metalness,
     sheen: preset.sheen,
@@ -808,6 +858,7 @@ onMounted(async () => {
 
   // Fallback solver buffers ready immediately for zero blank frames
   fallbackPrevPos = new Float32Array(clothData.positions);
+  fallbackPlasticOffset = new Float32Array(clothData.positions.length);
   fallbackPinnedSet = new Uint8Array(clothData.vertexCount);
   for (let i = 0; i < clothData.pinnedVertices.length; i++) {
     fallbackPinnedSet[clothData.pinnedVertices[i]] = 1;
