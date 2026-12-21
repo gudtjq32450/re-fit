@@ -12,8 +12,10 @@ ALLOWED_HOSTS = [
     h.strip() for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()
 ]
 
+import importlib.util
+
 INSTALLED_APPS = [
-    "daphne",
+    *(["daphne"] if importlib.util.find_spec("daphne") else []),
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -25,10 +27,15 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt",
     "corsheaders",
     "django_filters",
-    "channels",
+    *(["channels"] if importlib.util.find_spec("channels") else []),
     "drf_spectacular",
-    # Local RE:FIT apps
+    # Local RE:FIT apps (2026-12-21 finalized architecture)
     "apps.accounts",
+    "apps.catalog",
+    "apps.studio",
+    "apps.recommendations",
+    "apps.community",
+    # Legacy scaffold apps kept for reference
     "apps.ai_engine",
     "apps.designs",
     "apps.payments",
